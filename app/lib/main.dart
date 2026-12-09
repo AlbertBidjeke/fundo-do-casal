@@ -1,0 +1,277 @@
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:local_auth/local_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'config.dart';
+import 'format.dart';
+import 'native.dart';
+import 'screens/aporte_sheet.dart';
+import 'screens/goals.dart';
+import 'screens/login.dart';
+import 'screens/pages.dart';
+import 'screens/settings.dart';
+import 'state.dart';
+import 'update.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await initializeDateFormatting('pt_BR');
+  discreet.value = (await SharedPreferences.getInstance()).getBool('discreto_padrao') ?? false;
+  runApp(const FundoApp());
+}
+
+class FundoApp extends StatelessWidget {
+  const FundoApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    const seed = Color(0xFF2E7D6B);
+    ThemeData theme(Brightness b) => ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: b),
+          useMaterial3: true,
+          cardTheme: const CardThemeData(elevation: 0),
+        );
+    return MaterialApp(
+      title: 'Fundo do Casal',
+      debugShowCheckedModeBanner: false,
+      theme: theme(Brightness.light),
+      darkTheme: theme(Brightness.dark),
+      home: const Root(),
+    );
+  }
+}
+
+/// Decide entre login, bloqueio e o app.
+class Root extends StatefulWidget {
+  const Root({super.key});
+  @override
+  State<Root> createState() => _RootState();
+}
+
+class _RootState extends State<Root> with WidgetsBindingObserver {
+  final s = AppState();
+  bool _ready = false, _hasSession = false, _locked = true;
+  DateTime? _pausedAt;
+  bool _authing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    s.addListener(_onState);
+    _start();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _onState() {
+    if (s.loggedOut && _hasSession) setState(() => _hasSession = false);
+  }
+
+  Future<void> _start() async {
+    _hasSession = await s.api.loadSession();
+    setState(() => _ready = true);
+    if (_hasSession) await _unlock();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState st) {
+    if (st == AppLifecycleState.paused || st == AppLifecycleState.hidden) {
+      _pausedAt ??= DateTime.now();
+    } else if (st == AppLifecycleState.resumed) {
+      final away = _pausedAt == null ? Duration.zero : DateTime.now().difference(_pausedAt!);
+      _pausedAt = null;
+      if (_hasSession && !_locked && away.inMinutes >= lockAfterMinutes) {
+        setState(() => _locked = true);
+        _unlock();
+      }
+    }
+  }
+
+  /// Pede a senha do celular (PIN, padrão, digital ou rosto).
+  Future<void> _unlock() async {
+    if (_authing) return;
+    if (kIsWeb) {
+      setState(() => _locked = false);
+      return;
+    }
+    _authing = true;
+    try {
+      final auth = LocalAuthentication();
+      if (!await auth.isDeviceSupported()) {
+        setState(() => _locked = false); // celular sem senha: não há o que pedir
+        return;
+      }
+      final ok = await auth.authenticate(localizedReason: 'Desbloqueie para ver o Fundo do Casal', persistAcrossBackgrounding: true);
+      if (ok) setState(() => _locked = false);
+    } catch (_) {
+      // cancelado ou erro: continua bloqueado, com o botão para tentar de novo
+    } finally {
+      _authing = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (!_hasSession) {
+      return LoginScreen(s, () {
+        s.loggedOut = false;
+        setState(() {
+          _hasSession = true;
+          _locked = false; // acabou de entrar com o convite
+        });
+      });
+    }
+    if (_locked) return _LockScreen(onUnlock: _unlock);
+    return Home(s);
+  }
+}
+
+class _LockScreen extends StatelessWidget {
+  final VoidCallback onUnlock;
+  const _LockScreen({required this.onUnlock});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.lock_outline, size: 64, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(height: 16),
+            Text('Fundo do Casal', style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 24),
+            FilledButton.icon(onPressed: onUnlock, icon: const Icon(Icons.fingerprint), label: const Text('Desbloquear')),
+          ]),
+        ),
+      );
+}
+
+class Home extends StatefulWidget {
+  final AppState s;
+  const Home(this.s, {super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> with WidgetsBindingObserver {
+  int _tab = 0;
+  AppState get s => widget.s;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    s.addListener(_changed);
+    discreet.addListener(_changed);
+    _boot();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    s.removeListener(_changed);
+    discreet.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState st) {
+    if (st == AppLifecycleState.resumed) _checkReminder();
+  }
+
+  Future<void> _boot() async {
+    await s.refresh();
+    await _checkReminder();
+    _checkUpdate();
+  }
+
+  Future<void> _checkReminder() async {
+    if (s.data == null) return;
+    if (await Native.openedFromReminder() && mounted) {
+      await showAporteSheet(context, s, fromReminder: true);
+    }
+  }
+
+  Future<void> _checkUpdate() async {
+    try {
+      final u = await Updater.check();
+      if (u != null && mounted) await showUpdateDialog(context, u);
+    } catch (_) {/* sem internet: tenta na próxima abertura */}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = s.data;
+    if (d == null) {
+      return Scaffold(
+        body: Center(
+          child: s.loading || s.error == null
+              ? const CircularProgressIndicator()
+              : Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(s.error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 16),
+                    FilledButton(onPressed: s.refresh, child: const Text('Tentar de novo')),
+                  ]),
+                ),
+        ),
+      );
+    }
+    final partner = d.partner;
+    final pages = <(String, IconData, Widget)>[
+      ('Eu', Icons.person_outline, PersonPage(s, d.me)),
+      if (partner != null) (partner.name, Icons.favorite_outline, PersonPage(s, partner)),
+      ('Casal', Icons.people_outline, CouplePage(s)),
+      ('Metas', Icons.flag_outlined, GoalsPage(s)),
+    ];
+    final tab = _tab.clamp(0, pages.length - 1);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(tab == 0 ? 'Olá, ${d.me.name}' : pages[tab].$1),
+        actions: [
+          IconButton(
+            tooltip: discreet.value ? 'Mostrar valores' : 'Esconder valores',
+            icon: Icon(discreet.value ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+            onPressed: () => discreet.value = !discreet.value,
+          ),
+          IconButton(
+            tooltip: 'Ajustes',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(s))),
+          ),
+        ],
+        bottom: s.loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+      ),
+      body: Column(children: [
+        if (s.error != null)
+          MaterialBanner(content: Text(s.error!), actions: [TextButton(onPressed: s.refresh, child: const Text('Tentar de novo'))]),
+        if (partner == null)
+          const MaterialBanner(
+            content: Text('Quando a outra pessoa entrar com o convite dela, a tela dela aparece aqui.'),
+            actions: [SizedBox.shrink()],
+          ),
+        Expanded(child: pages[tab].$3),
+      ]),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => showAporteSheet(context, s),
+        icon: const Icon(Icons.add),
+        label: const Text('Registrar'),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: [for (final p in pages) NavigationDestination(icon: Icon(p.$2), label: p.$1)],
+      ),
+    );
+  }
+}

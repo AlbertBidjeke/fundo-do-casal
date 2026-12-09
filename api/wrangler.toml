@@ -1,0 +1,14 @@
+name = "fundo-do-casal"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+
+# Banco de dados (D1). O id é preenchido ao criar o banco:
+#   npx wrangler d1 create fundo-do-casal
+[[d1_databases]]
+binding = "DB"
+database_name = "fundo-do-casal"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# Atualiza a Selic diária todo dia às 9h e às 21h (horário de Brasília)
+[triggers]
+crons = ["0 12 * * *", "0 0 * * *"]

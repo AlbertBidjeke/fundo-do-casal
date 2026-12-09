@@ -1,0 +1,110 @@
+// Explicações de 1 minuto: textos fixos, escritos uma vez, sem IA.
+// Revisados em 09/12/2026 com o comunicado oficial do Tesouro Reserva (B3, 11/05/2026).
+
+import 'package:material_ui/material_ui.dart';
+
+enum Topic { tesouroReserva, fatia, valeHojeVsLiquido, imposto, rendeu, estimado, meta, simulador, sequencia }
+
+const helpRevisado = '09/12/2026';
+
+const _texts = <Topic, (String, String)>{
+  Topic.tesouroReserva: (
+    'Tesouro Reserva',
+    'É um título do governo feito para reserva de emergência. Rende a Selic, a taxa básica de juros, e pode ser '
+        'resgatado a qualquer hora, todos os dias, via Pix. O preço não oscila: o valor só cresce com a Selic, a partir '
+        'do primeiro dia útil depois da aplicação. Fica guardado no CPF de quem comprou, no banco de cada um.'
+  ),
+  Topic.fatia: (
+    'Valor da fatia',
+    'O fundo do casal começa com a fatia valendo R\$ 1,00. Cada aporte compra fatias pelo valor do dia. Se a fatia está '
+        'em R\$ 1,07, cada R\$ 1 que vocês colocaram virou R\$ 1,07. Assim a divisão é justa mesmo quando cada um aporta '
+        'em datas ou valores diferentes.'
+  ),
+  Topic.valeHojeVsLiquido: (
+    'Quanto vale hoje × se sacar hoje, recebe',
+    '"Quanto vale hoje" é o valor bruto, com todo o rendimento. "Se sacar hoje, recebe" já desconta o imposto de renda '
+        'sobre o rendimento e, nos primeiros 30 dias, o IOF. O dinheiro aplicado em si nunca paga imposto: só o que ele rendeu.'
+  ),
+  Topic.imposto: (
+    'Imposto que diminui com o tempo',
+    'O imposto de renda incide só sobre o rendimento e cai com o tempo de cada aporte: 22,5% até 6 meses, 20% até 1 ano, '
+        '17,5% até 2 anos e 15% depois disso. Cada aporte conta o seu próprio tempo. Nos primeiros 30 dias também há IOF, '
+        'que zera no 30º dia. O banco desconta tudo automaticamente no resgate.'
+  ),
+  Topic.rendeu: (
+    'Quanto rendeu',
+    'É a diferença entre quanto vale hoje e quanto vocês colocaram do próprio bolso. O percentual mostra quanto o dinheiro '
+        'cresceu em relação ao que foi aportado. Os valores são calculados com a Selic oficial do Banco Central.'
+  ),
+  Topic.estimado: (
+    'Estimado × confirmado',
+    'Quando um aporte é registrado pelo app, o valor é calculado pela Selic e fica marcado como estimado. O valor exato é '
+        'o que aparece no app do banco. Numa próxima versão, a conferência com o extrato da B3 vai trocar o status para confirmado.'
+  ),
+  Topic.meta: (
+    'Como a meta é calculada',
+    'O app soma quanto vale hoje o que conta para a meta e calcula quanto aportar por mês para chegar no prazo, contando que '
+        'o dinheiro continue rendendo a Selic do último mês. "No ritmo" quer dizer que vocês estão onde deveriam estar nesta data.'
+  ),
+  Topic.simulador: (
+    'Simulador "e se"',
+    'Mexa nos valores e veja quando cada meta seria atingida. A conta usa o rendimento do último mês e é só uma simulação: '
+        'nada muda nos seus registros. Se gostar de um valor, use "Usar esse valor" para ele virar o botão rápido do lembrete.'
+  ),
+  Topic.sequencia: (
+    'Meses seguidos',
+    'Conta quantos meses seguidos tiveram pelo menos um aporte. No casal, conta os meses em que os dois aportaram. '
+        'Um mês registrado como "Este mês não deu" interrompe a sequência, sem problema: é só recomeçar.'
+  ),
+};
+
+/// Botão "?" que abre o cartão de explicação.
+class HelpButton extends StatelessWidget {
+  final Topic topic;
+  final String? example;
+  const HelpButton(this.topic, {super.key, this.example});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: const Icon(Icons.help_outline, size: 18),
+      visualDensity: VisualDensity.compact,
+      tooltip: 'O que é isso?',
+      onPressed: () => showHelp(context, topic, example: example),
+    );
+  }
+}
+
+void showHelp(BuildContext context, Topic topic, {String? example}) {
+  final (title, text) = _texts[topic]!;
+  final t = Theme.of(context).textTheme;
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: t.titleLarge),
+            const SizedBox(height: 12),
+            Text(text, style: t.bodyLarge),
+            if (example != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: Theme.of(ctx).colorScheme.secondaryContainer, borderRadius: BorderRadius.circular(12)),
+                child: Text(example, style: t.bodyMedium),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text('Texto revisado em $helpRevisado', style: t.bodySmall),
+          ],
+        ),
+      ),
+    ),
+  );
+}
