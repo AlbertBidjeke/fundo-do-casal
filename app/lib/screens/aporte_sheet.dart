@@ -4,6 +4,8 @@ import '../calc.dart';
 import '../format.dart';
 import '../model.dart';
 import '../state.dart';
+import '../theme.dart';
+import '../widgets.dart';
 
 /// Registro rápido: um toque no valor do mês.
 Future<void> showAporteSheet(BuildContext context, AppState s, {bool fromReminder = false}) {
@@ -61,7 +63,7 @@ class _AporteSheetState extends State<_AporteSheet> {
     final g = goals.first;
     final p = goalProgress(
       current: widget.s.goalCurrent(g),
-      target: g.target,
+      target: widget.s.goalTargetBrl(g),
       deadline: g.deadline,
       createdOn: g.createdOn,
       valueAtCreation: widget.s.goalValueAt(g, g.createdOn),
@@ -85,26 +87,34 @@ class _AporteSheetState extends State<_AporteSheet> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(widget.fromReminder ? 'Hora do aporte de ${monthName(d.today)}' : 'Registrar', style: t.headlineSmall),
           const SizedBox(height: 4),
-          Text('Tesouro Reserva · ${dateBr(_date)}', style: t.bodyMedium),
+          Text('Tesouro Reserva · ${dateBr(_date)}', style: t.bodyMedium?.copyWith(color: Palette.muted(context))),
           if (sug != null) ...[
             const SizedBox(height: 12),
-            Row(children: [const Icon(Icons.lightbulb_outline, size: 18), const SizedBox(width: 8), Expanded(child: Text(sug, style: t.bodySmall))]),
+            InfoBox(Icons.lightbulb_outline, sug, color: Palette.gold(context)),
           ],
           const SizedBox(height: 16),
           if (!_other) ...[
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (var i = 0; i < quick.length; i++)
-                i == 0
-                    ? FilledButton.icon(
-                        onPressed: _busy ? null : () => _save(MoveType.aporte, quick[i], widget.fromReminder ? 'lembrete' : 'manual'),
-                        icon: const Icon(Icons.check),
-                        label: Text('Aportei ${cents(quick[i])}'),
-                      )
-                    : FilledButton.tonal(
-                        onPressed: _busy ? null : () => _save(MoveType.aporte, quick[i], widget.fromReminder ? 'lembrete' : 'manual'),
-                        child: Text(cents(quick[i])),
-                      ),
-            ]),
+            if (quick.isNotEmpty)
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _save(MoveType.aporte, quick[0], widget.fromReminder ? 'lembrete' : 'manual'),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(58)),
+                icon: const Icon(Icons.check_circle),
+                label: Text('Aportei ${cents(quick[0])}'),
+              ),
+            if (quick.length > 1) ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                for (var i = 1; i < quick.length; i++) ...[
+                  if (i > 1) const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonal(
+                      onPressed: _busy ? null : () => _save(MoveType.aporte, quick[i], widget.fromReminder ? 'lembrete' : 'manual'),
+                      child: Text(cents(quick[i])),
+                    ),
+                  ),
+                ],
+              ]),
+            ],
             const SizedBox(height: 8),
             OutlinedButton(onPressed: _busy ? null : () => setState(() => _other = true), child: const Text('Outro valor, data ou saque')),
             TextButton(onPressed: _busy ? null : () => _save(MoveType.pulo, 0, widget.fromReminder ? 'lembrete' : 'manual'), child: const Text('Este mês não deu')),
@@ -122,7 +132,7 @@ class _AporteSheetState extends State<_AporteSheet> {
               controller: _value,
               autofocus: true,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Valor', prefixText: 'R\$ ', border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: 'Valor', prefixText: 'R\$ '),
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
@@ -230,7 +240,7 @@ class _MovementEditorState extends State<_MovementEditor> {
             TextField(
               controller: _value,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Valor', prefixText: 'R\$ ', border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: 'Valor', prefixText: 'R\$ '),
             ),
           const SizedBox(height: 12),
           OutlinedButton.icon(

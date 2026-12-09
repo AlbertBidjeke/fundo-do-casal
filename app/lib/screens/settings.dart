@@ -65,7 +65,7 @@ class _SettingsPageState extends State<SettingsPage> {
       body: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
         SectionCard(
           title: 'Você',
-          child: TextField(controller: _name, maxLength: 40, decoration: const InputDecoration(labelText: 'Nome que aparece no app', border: OutlineInputBorder())),
+          child: TextField(controller: _name, maxLength: 40, decoration: const InputDecoration(labelText: 'Nome que aparece no app')),
         ),
         SectionCard(
           title: 'Lembrete mensal',
@@ -73,7 +73,7 @@ class _SettingsPageState extends State<SettingsPage> {
             SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Avisar no dia do aporte'), value: _on, onChanged: (v) => setState(() => _on = v)),
             DropdownButtonFormField<int>(
               initialValue: _day,
-              decoration: const InputDecoration(labelText: 'Dia do mês (às 9h)', border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: 'Dia do mês (às 9h)'),
               items: [for (var d = 1; d <= 28; d++) DropdownMenuItem(value: d, child: Text('Dia $d'))],
               onChanged: _on ? (v) => setState(() => _day = v!) : null,
             ),
@@ -86,7 +86,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: TextField(
                     controller: _quick[i],
                     keyboardType: TextInputType.number,
-                    decoration: InputDecoration(prefixText: 'R\$ ', border: const OutlineInputBorder(), labelText: i == 0 ? 'Principal' : 'Opção ${i + 1}'),
+                    decoration: InputDecoration(prefixText: 'R\$ ', labelText: i == 0 ? 'Principal' : 'Opção ${i + 1}'),
                   ),
                 ),
                 if (i < 2) const SizedBox(width: 8),

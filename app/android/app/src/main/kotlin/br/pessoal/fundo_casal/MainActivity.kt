@@ -34,6 +34,15 @@ class MainActivity : FlutterFragmentActivity() {
                             else -> askNotif(result) { Reminder.set(this, true, day) }
                         }
                     }
+                    // --- aviso de moeda abaixo da média ---
+                    "setCurrencyAlerts" -> {
+                        val codes = call.argument<List<String>>("codes") ?: emptyList()
+                        val api = call.argument<String>("api")!!
+                        when {
+                            codes.isEmpty() || notifGranted() || Reminder.asked(this) -> { CurrencyAlert.set(this, codes, api); result.success(notifGranted()) }
+                            else -> askNotif(result) { CurrencyAlert.set(this, codes, api) }
+                        }
+                    }
                     "openedFromReminder" -> {
                         val v = Reminder.pendingOpen
                         Reminder.pendingOpen = false

@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../calc.dart';
+import '../currency.dart';
 import '../format.dart';
 import '../help.dart';
 import '../model.dart';
 import '../state.dart';
+import '../theme.dart';
 import '../widgets.dart';
 
 const goalIcons = <String, IconData>{
@@ -38,7 +40,7 @@ GoalProgress progressOf(AppState s, Goal g) {
   final d = s.data!;
   return goalProgress(
     current: s.goalCurrent(g),
-    target: g.target,
+    target: s.goalTargetBrl(g),
     deadline: g.deadline,
     createdOn: g.createdOn.isEmpty ? d.today : g.createdOn,
     valueAtCreation: s.goalValueAt(g, g.createdOn.isEmpty ? d.today : g.createdOn),
@@ -55,45 +57,92 @@ class GoalCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = s.data!;
-    final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
     final p = progressOf(s, g);
     final color = switch (p.status) {
-      GoalStatus.noRitmo || GoalStatus.concluida => cs.primary,
-      GoalStatus.umPoucoAtras => Colors.amber.shade800,
-      GoalStatus.precisaReforcar => cs.error,
+      GoalStatus.noRitmo || GoalStatus.concluida => Palette.gain(context),
+      GoalStatus.umPoucoAtras => Palette.warn(context),
+      GoalStatus.precisaReforcar => Palette.loss(context),
     };
-    final owner = g.isCouple ? 'Casal' : d.person(g.personId ?? d.me.id).name;
+    final gold = Palette.gold(context);
+    final owner = g.isCouple ? 'Casal' : cap(d.person(g.personId ?? d.me.id).name);
     final split = g.isCouple && d.people.length > 1;
-    return SectionCard(
-      title: g.name,
-      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        const HelpButton(Topic.meta),
-        if (g.isCouple || g.personId == d.me.id)
-          IconButton(icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => showGoalEditor(context, s, g)),
-      ]),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Icon(goalIcons[g.icon] ?? Icons.savings_outlined, color: cs.primary),
-          const SizedBox(width: 8),
-          Expanded(child: Text('$owner · até ${deadlineBr(g.deadline)}')),
-          Text(_statusText(p.status), style: TextStyle(color: color, fontWeight: FontWeight.w600)),
-        ]),
-        const SizedBox(height: 12),
-        ClipRRect(borderRadius: BorderRadius.circular(8), child: LinearProgressIndicator(value: p.pct, minHeight: 12, color: color)),
-        const SizedBox(height: 8),
-        Text('${pct(p.pct)} · ${money(p.current)} de ${money(g.target)}'),
-        if (p.status != GoalStatus.concluida) ...[
-          const SizedBox(height: 4),
-          Text(
-            p.monthlyNeeded <= 0
-                ? 'Só com o rendimento vocês chegam no prazo.'
-                : split
-                    ? 'Para chegar no prazo: ${money(p.monthlyNeeded)} por mês (${money(p.monthlyNeeded / 2)} para cada um).'
-                    : 'Para chegar no prazo: ${money(p.monthlyNeeded)} por mês.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ],
-      ]),
+    final rate = s.rate(g.currency) ?? 1;
+    final foreign = g.currency != 'BRL' && s.rate(g.currency) != null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 12, 20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(color: gold.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(15)),
+                alignment: Alignment.center,
+                child: g.country != null
+                    ? Text(flagOf(g.country!), style: const TextStyle(fontSize: 26))
+                    : Icon(goalIcons[g.icon] ?? Icons.savings_outlined, color: gold),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(g.name, style: t.titleMedium),
+                  Text('$owner · até ${deadlineBr(g.deadline)}', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
+                ]),
+              ),
+              const HelpButton(Topic.meta),
+              if (g.isCouple || g.personId == d.me.id)
+                IconButton(icon: const Icon(Icons.edit_outlined, size: 20), tooltip: 'Editar meta', onPressed: () => showGoalEditor(context, s, g)),
+            ]),
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(foreign ? (discreet.value ? '${g.currency} ••••' : inCurrency(p.current / rate, g.currency)) : money(p.current), style: numStyle(t.titleLarge)),
+                      ),
+                      Text(
+                        foreign
+                            ? 'de ${discreet.value ? '••••' : inCurrency(g.target, g.currency)} · hoje ≈ ${money(p.target)}'
+                            : 'de ${money(g.target)}',
+                        style: numStyle(t.bodySmall, weight: FontWeight.w400, color: Palette.muted(context)),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(width: 8),
+                  Pill(_statusText(p.status), color: color),
+                ]),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(value: p.pct, minHeight: 10, color: color, backgroundColor: Palette.soft(context)),
+                ),
+                const SizedBox(height: 6),
+                Text('${pct(p.pct)} do caminho', style: numStyle(t.labelMedium, weight: FontWeight.w600, color: Palette.muted(context))),
+                if (p.status != GoalStatus.concluida) ...[
+                  const SizedBox(height: 12),
+                  InfoBox(
+                    Icons.lightbulb_outline,
+                    p.monthlyNeeded <= 0
+                        ? 'Só com o rendimento vocês chegam no prazo.'
+                        : split
+                            ? 'Para chegar no prazo: ${money(p.monthlyNeeded)} por mês, ou ${money(p.monthlyNeeded / 2)} para cada um.'
+                            : 'Para chegar no prazo: ${money(p.monthlyNeeded)} por mês.',
+                    color: gold,
+                  ),
+                ],
+              ]),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -117,7 +166,7 @@ class GoalsPage extends StatelessWidget {
         for (final g in visible) GoalCard(s, g),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: OutlinedButton.icon(onPressed: () => showGoalEditor(context, s, null), icon: const Icon(Icons.add), label: const Text('Nova meta')),
+          child: FilledButton.tonalIcon(onPressed: () => showGoalEditor(context, s, null), icon: const Icon(Icons.add), label: const Text('Nova meta')),
         ),
         SimulatorCard(s),
       ]),
@@ -169,28 +218,45 @@ class _SimulatorCardState extends State<SimulatorCard> {
       title: 'Simulador "e se"',
       trailing: const HelpButton(Topic.simulador),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        for (final p in d.people) ...[
-          Text('${p.id == d.me.id ? 'Você' : p.name}: ${money(_monthly[p.id]!, always: true)} por mês'),
+        for (var k = 0; k < d.people.length; k++) ...[
+          _SliderLabel(
+            leading: PersonAvatar(d.people[k].name, Palette.person(context, k), size: 26),
+            label: d.people[k].id == d.me.id ? 'Você, por mês' : '${cap(d.people[k].name)}, por mês',
+            value: money(_monthly[d.people[k].id]!, always: true),
+          ),
           Slider(
-            value: _monthly[p.id]!.clamp(0, 1000),
+            value: _monthly[d.people[k].id]!.clamp(0, 1000),
             min: 0,
             max: 1000,
             divisions: 100,
-            label: money(_monthly[p.id]!, always: true),
-            onChanged: (v) => setState(() => _monthly[p.id] = v),
+            activeColor: Palette.person(context, k),
+            label: money(_monthly[d.people[k].id]!, always: true),
+            onChanged: (v) => setState(() => _monthly[d.people[k].id] = v),
           ),
         ],
-        Text('Aporte extra agora: ${money(_extra, always: true)}'),
-        Slider(value: _extra, min: 0, max: 5000, divisions: 50, label: money(_extra, always: true), onChanged: (v) => setState(() => _extra = v)),
-        Text('Rendimento usado: ${pct(i)} ao mês (Selic do último mês)', style: t.bodySmall),
-        const Divider(height: 24),
+        _SliderLabel(
+          leading: Icon(Icons.bolt, color: Palette.gold(context), size: 26),
+          label: 'Aporte extra agora',
+          value: money(_extra, always: true),
+        ),
+        Slider(
+          value: _extra,
+          min: 0,
+          max: 5000,
+          divisions: 50,
+          activeColor: Palette.gold(context),
+          label: money(_extra, always: true),
+          onChanged: (v) => setState(() => _extra = v),
+        ),
+        Text('Rendimento usado: ${pct(i)} ao mês (Selic do último mês)', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
+        const SizedBox(height: 16),
         if (goals.isEmpty) const Text('Crie uma meta do casal para ver quando ela seria atingida.'),
         for (final g in goals) ...[
           Text(g.name, style: t.titleSmall),
           Builder(builder: (_) {
             final cur = s.goalCurrent(g);
-            final sim = monthsToReach(cur, g.target, total, i, extra: _extra);
-            final base = monthsToReach(cur, g.target, baseTotal, i);
+            final sim = monthsToReach(cur, s.goalTargetBrl(g), total, i, extra: _extra);
+            final base = monthsToReach(cur, s.goalTargetBrl(g), baseTotal, i);
             if (sim == null) return const Text('Com esses valores, a meta não é atingida em 50 anos.');
             final when = deadlineBr(_plusMonths(d.today, sim));
             final diff = base == null ? null : base - sim;
@@ -201,11 +267,13 @@ class _SimulatorCardState extends State<SimulatorCard> {
                     : ', ${-diff == 1 ? '1 mês' : '${-diff} meses'} depois do ritmo atual';
             final proj = project(cur, total, i, math.max(sim, 1), extra: _extra).last;
             return Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 12),
-              child: Text(
+              padding: const EdgeInsets.only(top: 6, bottom: 12),
+              child: InfoBox(
+                Icons.event_available,
                 sim == 0
                     ? 'Já atingida.'
                     : 'Chega em $when$cmp. Do bolso: ${money(proj.invested, always: true)}; rendimento: ${money(proj.total - proj.invested, always: true)}.',
+                color: Palette.gain(context),
               ),
             );
           }),
@@ -225,6 +293,25 @@ class _SimulatorCardState extends State<SimulatorCard> {
               child: const Text('Usar esse valor'),
             ),
           ),
+      ]),
+    );
+  }
+}
+
+class _SliderLabel extends StatelessWidget {
+  final Widget leading;
+  final String label, value;
+  const _SliderLabel({required this.leading, required this.label, required this.value});
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(children: [
+        SizedBox(width: 26, child: Center(child: leading)),
+        const SizedBox(width: 10),
+        Expanded(child: Text(label, style: t.bodyMedium)),
+        Text(value, style: numStyle(t.titleSmall)),
       ]),
     );
   }
@@ -252,6 +339,7 @@ class _GoalEditorState extends State<_GoalEditor> {
   late final _target = TextEditingController(text: widget.g == null ? '' : (widget.g!.targetCents / 100).toStringAsFixed(0));
   late String _icon = widget.g?.icon ?? 'savings';
   late bool _couple = widget.g?.isCouple ?? true;
+  late String _currency = widget.g?.currency ?? 'BRL';
   late String _deadline = widget.g?.deadline ?? _plusMonths(widget.s.data!.today, 12);
   bool _busy = false;
   String? _error;
@@ -285,22 +373,58 @@ class _GoalEditorState extends State<_GoalEditor> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(widget.g == null ? 'Nova meta' : 'Editar meta', style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 16),
-            TextField(controller: _name, maxLength: 40, decoration: const InputDecoration(labelText: 'Nome (ex.: Viagem Chile)', border: OutlineInputBorder())),
+            TextField(controller: _name, maxLength: 40, decoration: const InputDecoration(labelText: 'Nome (ex.: Viagem Chile)')),
             const SizedBox(height: 8),
             TextField(
               controller: _target,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Valor da meta', prefixText: 'R\$ ', border: OutlineInputBorder()),
+              decoration: InputDecoration(labelText: 'Valor da meta', prefixText: _currency == 'BRL' ? 'R\$ ' : '$_currency '),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              initialValue: _currency,
+              decoration: const InputDecoration(labelText: 'Moeda da meta'),
+              items: [
+                for (final c in [brl, ...currencies])
+                  DropdownMenuItem(value: c.code, child: Text('${c.flag}  ${c.name} (${c.code})')),
+              ],
+              onChanged: (v) => setState(() => _currency = v!),
+            ),
+            if (_currency != 'BRL')
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'O app guarda a meta em $_currency e converte para reais pela cotação do dia, para mostrar quanto falta.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Palette.muted(context)),
+                ),
+              ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
               initialValue: _deadline,
-              decoration: const InputDecoration(labelText: 'Prazo', border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: 'Prazo'),
               items: [for (final m in months) DropdownMenuItem(value: m, child: Text(deadlineBr(m)))],
               onChanged: (v) => setState(() => _deadline = v!),
             ),
             const SizedBox(height: 12),
-            Wrap(spacing: 8, children: [
+            Text('País da viagem (aparece a bandeira)', style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final c in [brl, ...currencies])
+                ChoiceChip(
+                  label: Text(c.flag, style: const TextStyle(fontSize: 20)),
+                  tooltip: c.country,
+                  selected: _icon == 'pais:${c.countryCode}',
+                  onSelected: (_) => setState(() {
+                    _icon = 'pais:${c.countryCode}';
+                    _currency = c.code; // sugere a moeda do país; dá para trocar acima
+                    if (_name.text.trim().isEmpty) _name.text = 'Viagem ${c.country}';
+                  }),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            Text('Ou um ícone', style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
               for (final e in goalIcons.entries)
                 ChoiceChip(label: Icon(e.value, size: 20), selected: _icon == e.key, onSelected: (_) => setState(() => _icon = e.key)),
             ]),
@@ -320,7 +444,7 @@ class _GoalEditorState extends State<_GoalEditor> {
                         setState(() => _error = 'Preencha o nome e o valor da meta.');
                         return;
                       }
-                      _do(() => widget.s.run((api) => api.saveGoal(id: widget.g?.id, name: _name.text.trim(), icon: _icon, targetCents: c, deadline: _deadline, couple: _couple)));
+                      _do(() => widget.s.run((api) => api.saveGoal(id: widget.g?.id, name: _name.text.trim(), icon: _icon, targetCents: c, deadline: _deadline, couple: _couple, currency: _currency)));
                     },
               child: const Text('Salvar'),
             ),

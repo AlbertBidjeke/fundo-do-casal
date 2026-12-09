@@ -3,7 +3,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
-enum Topic { tesouroReserva, fatia, valeHojeVsLiquido, imposto, rendeu, estimado, meta, simulador, sequencia }
+enum Topic { tesouroReserva, fatia, valeHojeVsLiquido, imposto, rendeu, estimado, meta, simulador, sequencia, cotacoes }
 
 const helpRevisado = '09/12/2026';
 
@@ -56,18 +56,25 @@ const _texts = <Topic, (String, String)>{
     'Conta quantos meses seguidos tiveram pelo menos um aporte. No casal, conta os meses em que os dois aportaram. '
         'Um mês registrado como "Este mês não deu" interrompe a sequência, sem problema: é só recomeçar.'
   ),
+  Topic.cotacoes: (
+    'Abaixo da média',
+    'O app compara a cotação de agora com a média dos últimos 12 meses. Abaixo da média quer dizer que a moeda está '
+        'mais barata que o normal do último ano: um bom momento para comprar aos poucos. Não é garantia de que não vai '
+        'cair mais. A cotação mostrada é a comercial; na Wise ou no cartão sai um pouco mais cara por causa da taxa e do IOF.'
+  ),
 };
 
 /// Botão "?" que abre o cartão de explicação.
 class HelpButton extends StatelessWidget {
   final Topic topic;
   final String? example;
-  const HelpButton(this.topic, {super.key, this.example});
+  final Color? color;
+  const HelpButton(this.topic, {super.key, this.example, this.color});
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      icon: const Icon(Icons.help_outline, size: 18),
+      icon: Icon(Icons.help_outline, size: 18, color: color),
       visualDensity: VisualDensity.compact,
       tooltip: 'O que é isso?',
       onPressed: () => showHelp(context, topic, example: example),

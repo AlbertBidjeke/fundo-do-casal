@@ -64,5 +64,11 @@ class AppState extends ChangeNotifier {
 
   /// Valor atual que conta para uma meta (do casal ou de uma pessoa).
   double goalCurrent(Goal g) => portfolio?.now(personId: g.personId).gross ?? 0;
+
+  /// Reais por 1 unidade da moeda (1 para BRL; null se ainda não há cotação).
+  double? rate(String code) => code == 'BRL' ? 1 : data?.rates[code];
+
+  /// Valor da meta convertido para reais pela cotação de hoje.
+  double goalTargetBrl(Goal g) => g.target * (rate(g.currency) ?? 1);
   double goalValueAt(Goal g, String date) => portfolio?.snapshot(date, personId: g.personId).gross ?? 0;
 }

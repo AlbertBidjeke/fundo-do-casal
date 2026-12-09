@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'config.dart';
+import 'currency.dart';
 import 'model.dart';
 
 class ApiError implements Exception {
@@ -85,14 +86,26 @@ class Api {
 
   Future<void> deleteMovement(int id) => _send('DELETE', '/movimentos/$id');
 
-  Future<void> saveGoal({int? id, required String name, required String icon, required int targetCents, required String deadline, required bool couple}) =>
+  Future<void> saveGoal({
+    int? id,
+    required String name,
+    required String icon,
+    required int targetCents,
+    required String deadline,
+    required bool couple,
+    String currency = 'BRL',
+  }) =>
       _send(id == null ? 'POST' : 'PUT', id == null ? '/metas' : '/metas/$id', {
         'nome': name,
         'icone': icon,
         'alvo_centavos': targetCents,
         'prazo': deadline,
         'dono': couple ? 'casal' : 'eu',
+        'moeda': currency,
       });
+
+  /// Cotações com médias e os últimos 90 dias (rota pública do servidor).
+  Future<Quotes> quotes() async => Quotes.fromJson(await _send('GET', '/cotacoes') as Map<String, dynamic>);
 
   Future<void> deleteGoal(int id) => _send('DELETE', '/metas/$id');
 

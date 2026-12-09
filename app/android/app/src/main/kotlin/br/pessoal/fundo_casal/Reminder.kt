@@ -84,8 +84,20 @@ class ReminderReceiver : BroadcastReceiver() {
                 Reminder.post(ctx)
                 Reminder.schedule(ctx)
             }
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED ->
+            CurrencyAlert.ACTION -> if (CurrencyAlert.codes(ctx).isNotEmpty()) {
+                // a consulta usa a internet: roda fora da tela, com o tempo extra que o Android dá ao receiver
+                val done = goAsync()
+                Thread {
+                    try { CurrencyAlert.check(ctx) } catch (_: Exception) { } finally {
+                        CurrencyAlert.schedule(ctx)
+                        done.finish()
+                    }
+                }.start()
+            }
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 if (Reminder.enabled(ctx)) Reminder.schedule(ctx)
+                if (CurrencyAlert.codes(ctx).isNotEmpty()) CurrencyAlert.schedule(ctx)
+            }
         }
     }
 }

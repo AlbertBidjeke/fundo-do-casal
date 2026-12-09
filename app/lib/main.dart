@@ -8,11 +8,13 @@ import 'config.dart';
 import 'format.dart';
 import 'native.dart';
 import 'screens/aporte_sheet.dart';
+import 'screens/currencies.dart';
 import 'screens/goals.dart';
 import 'screens/login.dart';
 import 'screens/pages.dart';
 import 'screens/settings.dart';
 import 'state.dart';
+import 'theme.dart';
 import 'update.dart';
 
 Future<void> main() async {
@@ -27,17 +29,11 @@ class FundoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF2E7D6B);
-    ThemeData theme(Brightness b) => ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: b),
-          useMaterial3: true,
-          cardTheme: const CardThemeData(elevation: 0),
-        );
     return MaterialApp(
       title: 'Fundo do Casal',
       debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
+      theme: buildTheme(Brightness.light),
+      darkTheme: buildTheme(Brightness.dark),
       home: const Root(),
     );
   }
@@ -228,16 +224,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       );
     }
     final partner = d.partner;
-    final pages = <(String, IconData, Widget)>[
-      ('Eu', Icons.person_outline, PersonPage(s, d.me)),
-      if (partner != null) (partner.name, Icons.favorite_outline, PersonPage(s, partner)),
-      ('Casal', Icons.people_outline, CouplePage(s)),
-      ('Metas', Icons.flag_outlined, GoalsPage(s)),
+    final pages = <(String, IconData, IconData, Widget)>[
+      ('Eu', Icons.person_outline, Icons.person, PersonPage(s, d.me)),
+      if (partner != null) (cap(partner.name), Icons.favorite_outline, Icons.favorite, PersonPage(s, partner)),
+      ('Casal', Icons.people_outline, Icons.people, CouplePage(s)),
+      ('Metas', Icons.flag_outlined, Icons.flag, GoalsPage(s)),
+      ('Moedas', Icons.currency_exchange_outlined, Icons.currency_exchange, CurrenciesPage(s)),
     ];
     final tab = _tab.clamp(0, pages.length - 1);
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final titles = <String>[
+      'Olá, ${cap(d.me.name)}',
+      if (partner != null) 'Carteira de ${cap(partner.name)}',
+      'Juntos',
+      'Metas',
+      'Moedas da viagem',
+    ];
     return Scaffold(
       appBar: AppBar(
-        title: Text(tab == 0 ? 'Olá, ${d.me.name}' : pages[tab].$1),
+        toolbarHeight: 68,
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Fundo do Casal', style: Theme.of(context).textTheme.labelMedium?.copyWith(color: muted, letterSpacing: 0.4)),
+          Text(titles[tab], style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 22)),
+        ]),
         actions: [
           IconButton(
             tooltip: discreet.value ? 'Mostrar valores' : 'Esconder valores',
@@ -260,9 +269,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             content: Text('Quando a outra pessoa entrar com o convite dela, a tela dela aparece aqui.'),
             actions: [SizedBox.shrink()],
           ),
-        Expanded(child: pages[tab].$3),
+        Expanded(child: pages[tab].$4),
       ]),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: pages[tab].$1 == 'Moedas'
+          ? null
+          : FloatingActionButton.extended(
         onPressed: () => showAporteSheet(context, s),
         icon: const Icon(Icons.add),
         label: const Text('Registrar'),
@@ -270,7 +281,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: [for (final p in pages) NavigationDestination(icon: Icon(p.$2), label: p.$1)],
+        destinations: [for (final p in pages) NavigationDestination(icon: Icon(p.$2), selectedIcon: Icon(p.$3), label: p.$1)],
       ),
     );
   }

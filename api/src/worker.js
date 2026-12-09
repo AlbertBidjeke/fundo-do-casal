@@ -11,6 +11,9 @@ const SELIC_INICIO = '2026-05-01'; // o Tesouro Reserva foi lançado em 11/05/20
 const SESSAO_DIAS_SEM_USO = 180;   // sessão vence se o aparelho ficar 180 dias sem abrir o app
 const TENTATIVAS_POR_HORA = 10;    // convites errados aceitos por hora, por endereço
 const ATIVOS = ['TESOURO_RESERVA'];
+// Moedas acompanhadas (cotação em reais). Fonte: AwesomeAPI, gratuita e sem chave.
+const MOEDAS = ['USD', 'EUR', 'ARS', 'CLP', 'UYU', 'PYG', 'BOB', 'PEN', 'COP'];
+const COTACAO_CACHE_MS = 60_000;
 
 export default {
   async fetch(req, env, ctx) {
@@ -25,6 +28,7 @@ export default {
   },
   async scheduled(_ev, env, ctx) {
     ctx.waitUntil(atualizarSelic(env));
+    ctx.waitUntil(atualizarHistorico(env).then(() => atualizarCotacaoAtual(env)).catch((e) => console.error('cotações', e)));
   },
 };
 
@@ -38,6 +42,7 @@ async function rotear(req, env, ctx) {
   const m = req.method;
 
   if (p === '/' && m === 'GET') return json({ ok: true, app: 'fundo-do-casal' });
+  if (p === '/cotacoes' && m === 'GET') return cotacoes(env); // público: só cotações, nenhum dado de vocês
   if (p === '/auth/convite' && m === 'POST') return loginConvite(req, env);
   if (p === '/auth/dev' && m === 'POST') return loginDev(req, env);
 
@@ -147,12 +152,16 @@ async function dados(env, ctx, eu) {
   if (!ultima?.d) await atualizarSelic(env);
   else if (diasEntre(ultima.d, hojeBR()) > 1) ctx.waitUntil(atualizarSelic(env));
 
-  const [pessoas, movimentos, metas, selic, config] = await Promise.all([
+  const temCotacao = await env.DB.prepare('SELECT COUNT(*) AS n FROM cotacao_atual').first();
+  if (!temCotacao.n) await atualizarCotacaoAtual(env).catch((e) => console.error('cotações', e));
+
+  const [pessoas, movimentos, metas, selic, config, cotacoesAtuais] = await Promise.all([
     env.DB.prepare('SELECT * FROM pessoas ORDER BY id').all(),
     env.DB.prepare('SELECT id, pessoa_id, ativo, data, tipo, valor_centavos, status, origem, obs FROM movimentos ORDER BY data, id').all(),
     env.DB.prepare('SELECT * FROM metas ORDER BY prazo, id').all(),
     env.DB.prepare('SELECT data, taxa FROM selic ORDER BY data').all(),
     env.DB.prepare('SELECT chave, valor FROM config').all(),
+    env.DB.prepare('SELECT moeda, valor FROM cotacao_atual').all(),
   ]);
   return json({
     eu: pessoaPublica(eu),
@@ -161,6 +170,7 @@ async function dados(env, ctx, eu) {
     metas: metas.results.map((x) => ({ ...x, corrigir_ipca: !!x.corrigir_ipca })),
     selic: selic.results.map((s) => [s.data, s.taxa]),
     config: Object.fromEntries(config.results.map((c) => [c.chave, c.valor])),
+    cotacoes: Object.fromEntries(cotacoesAtuais.results.map((c) => [c.moeda, c.valor])),
     hoje: hojeBR(),
   });
 }
@@ -230,16 +240,18 @@ async function salvarMeta(req, env, eu, id) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(prazo)) throw new Erro(400, 'Prazo inválido (use AAAA-MM)');
   const dono = b.dono === 'casal' || b.dono === undefined ? 'casal' : String(eu.id);
   const ipca = b.corrigir_ipca ? 1 : 0;
+  const moeda = b.moeda === undefined || b.moeda === 'BRL' ? 'BRL' : MOEDAS.includes(b.moeda) ? b.moeda : null;
+  if (!moeda) throw new Erro(400, 'Moeda inválida');
   if (id) {
     const atual = await env.DB.prepare('SELECT dono FROM metas WHERE id = ?').bind(id).first();
     if (!atual) throw new Erro(404, 'Meta não encontrada');
     if (atual.dono !== 'casal' && atual.dono !== String(eu.id)) throw new Erro(403, 'Meta de outra pessoa');
-    await env.DB.prepare('UPDATE metas SET nome = ?, icone = ?, alvo_centavos = ?, prazo = ?, corrigir_ipca = ?, dono = ? WHERE id = ?')
-      .bind(nome, icone, alvo, prazo, ipca, dono, id).run();
+    await env.DB.prepare('UPDATE metas SET nome = ?, icone = ?, alvo_centavos = ?, prazo = ?, corrigir_ipca = ?, dono = ?, moeda = ? WHERE id = ?')
+      .bind(nome, icone, alvo, prazo, ipca, dono, moeda, id).run();
     return json({ id });
   }
-  const r = await env.DB.prepare('INSERT INTO metas (dono, nome, icone, alvo_centavos, prazo, corrigir_ipca) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
-    .bind(dono, nome, icone, alvo, prazo, ipca).first();
+  const r = await env.DB.prepare('INSERT INTO metas (dono, nome, icone, alvo_centavos, prazo, corrigir_ipca, moeda) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id')
+    .bind(dono, nome, icone, alvo, prazo, ipca, moeda).first();
   return json({ id: r.id }, 201);
 }
 
@@ -279,6 +291,86 @@ async function atualizarSelic(env) {
   });
   await env.DB.batch(stmts);
   return stmts.length;
+}
+
+/* ------------------------------------------------------------------ moedas */
+
+const AWESOME = 'https://economia.awesomeapi.com.br/json';
+const dataDeTimestamp = (ts) => new Date(Number(ts) * 1000 - 3 * 3600e3).toISOString().slice(0, 10);
+
+async function awesome(caminho) {
+  const r = await fetch(`${AWESOME}/${caminho}`, { headers: { Accept: 'application/json', 'User-Agent': 'fundo-do-casal/1.0' } });
+  if (!r.ok) throw new Error('AwesomeAPI respondeu ' + r.status);
+  return r.json();
+}
+
+/** Última cotação de todas as moedas (uma chamada só). */
+async function atualizarCotacaoAtual(env) {
+  const j = await awesome('last/' + MOEDAS.map((m) => `${m}-BRL`).join(','));
+  const agora = Date.now(), hoje = hojeBR();
+  const stmts = [];
+  for (const m of MOEDAS) {
+    const x = j[`${m}BRL`];
+    const valor = parseFloat(x?.bid);
+    if (!(valor > 0)) continue;
+    stmts.push(env.DB.prepare('INSERT OR REPLACE INTO cotacao_atual (moeda, valor, variacao, cotado_em, buscado_em) VALUES (?, ?, ?, ?, ?)')
+      .bind(m, valor, parseFloat(x.pctChange) || 0, x.create_date || null, agora));
+    stmts.push(env.DB.prepare('INSERT OR REPLACE INTO cotacoes (moeda, data, valor) VALUES (?, ?, ?)').bind(m, hoje, valor));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+}
+
+/** Histórico diário: um ano na primeira vez, depois só os últimos dias. */
+async function atualizarHistorico(env) {
+  const tem = await env.DB.prepare('SELECT moeda, COUNT(*) AS n FROM cotacoes GROUP BY moeda').all();
+  const qtd = Object.fromEntries(tem.results.map((x) => [x.moeda, x.n]));
+  for (const m of MOEDAS) {
+    const dias = (qtd[m] || 0) < 200 ? 365 : 10;
+    const lista = await awesome(`daily/${m}-BRL/${dias}`).catch(() => []);
+    if (!Array.isArray(lista) || !lista.length) continue;
+    const porDia = new Map();
+    for (const x of lista) {
+      const v = parseFloat(x.bid);
+      if (v > 0 && x.timestamp) porDia.set(dataDeTimestamp(x.timestamp), v);
+    }
+    await env.DB.batch([...porDia].map(([d, v]) =>
+      env.DB.prepare('INSERT OR REPLACE INTO cotacoes (moeda, data, valor) VALUES (?, ?, ?)').bind(m, d, v)));
+  }
+}
+
+/** Cotações com médias de 90 dias e de 1 ano e os últimos 90 dias para o gráfico. */
+async function cotacoes(env) {
+  const ultima = await env.DB.prepare('SELECT MIN(buscado_em) AS t, COUNT(*) AS n FROM cotacao_atual').first();
+  if (!ultima.n || Date.now() - ultima.t > COTACAO_CACHE_MS) {
+    await atualizarCotacaoAtual(env).catch((e) => console.error('cotações', e)); // falhou: usa a última guardada
+  }
+  const hist = await env.DB.prepare("SELECT COUNT(*) AS n FROM cotacoes WHERE data < date('now', '-30 days')").first();
+  if (hist.n < 100) await atualizarHistorico(env).catch((e) => console.error('histórico', e));
+
+  const hoje = hojeBR(), d90 = somarDias(hoje, -90), d365 = somarDias(hoje, -365);
+  const [atuais, stats, serie] = await Promise.all([
+    env.DB.prepare('SELECT * FROM cotacao_atual').all(),
+    env.DB.prepare(
+      `SELECT moeda, AVG(CASE WHEN data >= ?1 THEN valor END) AS media90, AVG(valor) AS media365,
+              MIN(valor) AS min365, MAX(valor) AS max365, COUNT(*) AS dias
+       FROM cotacoes WHERE data >= ?2 GROUP BY moeda`,
+    ).bind(d90, d365).all(),
+    env.DB.prepare('SELECT moeda, data, valor FROM cotacoes WHERE data >= ? ORDER BY data').bind(d90).all(),
+  ]);
+  const st = Object.fromEntries(stats.results.map((x) => [x.moeda, x]));
+  const series = {};
+  for (const x of serie.results) (series[x.moeda] ||= []).push([x.data, x.valor]);
+  const moedas = MOEDAS.map((m) => {
+    const a = atuais.results.find((x) => x.moeda === m);
+    if (!a) return null;
+    const s = st[m] || {};
+    return {
+      codigo: m, valor: a.valor, variacao: a.variacao, cotado_em: a.cotado_em,
+      media90: s.media90 ?? null, media365: s.media365 ?? null, min365: s.min365 ?? null, max365: s.max365 ?? null,
+      dias: s.dias || 0, historico: series[m] || [],
+    };
+  }).filter(Boolean);
+  return json({ atualizado_em: new Date(Math.max(0, ...atuais.results.map((x) => x.buscado_em))).toISOString(), moedas });
 }
 
 /* ------------------------------------------------------------------ util */

@@ -20,6 +20,13 @@ class Native {
     return await _ch.invokeMethod<bool>('openedFromReminder') ?? false;
   }
 
+  /// Moedas com aviso: o celular confere uma vez por dia (às 10h) e avisa se alguma ficou abaixo da média de 1 ano.
+  /// Devolve false se o Android não deixou mostrar notificações.
+  static Future<bool> setCurrencyAlerts(List<String> codes) async {
+    if (!available) return true;
+    return await _ch.invokeMethod<bool>('setCurrencyAlerts', {'codes': codes, 'api': apiBase}) ?? false;
+  }
+
   static Future<Map<String, dynamic>> appInfo() async {
     if (!available) return {'version': 'web', 'abi': ''};
     return (await _ch.invokeMapMethod<String, dynamic>('appInfo')) ?? {};

@@ -62,9 +62,14 @@ class Goal {
   final String name, icon, deadline, createdAt;
   final int targetCents;
   final bool inflationAdjusted;
-  const Goal(this.id, this.owner, this.name, this.icon, this.targetCents, this.deadline, this.inflationAdjusted, this.createdAt);
+  /// Moeda do valor da meta (BRL, USD, CLP...).
+  final String currency;
+  const Goal(this.id, this.owner, this.name, this.icon, this.targetCents, this.deadline, this.inflationAdjusted, this.createdAt, [this.currency = 'BRL']);
 
+  /// Valor da meta na moeda dela.
   double get target => targetCents / 100;
+  /// Bandeira escolhida (icone = 'pais:CL'), ou null.
+  String? get country => icon.startsWith('pais:') ? icon.substring(5) : null;
   bool get isCouple => owner == 'casal';
   int? get personId => isCouple ? null : int.tryParse(owner);
   String get createdOn => createdAt.length >= 10 ? createdAt.substring(0, 10) : createdAt;
@@ -78,6 +83,7 @@ class Goal {
         j['prazo'] as String,
         j['corrigir_ipca'] == true,
         j['criado_em'] as String? ?? '',
+        j['moeda'] as String? ?? 'BRL',
       );
 }
 
@@ -95,7 +101,9 @@ class AppData {
   final List<SelicDay> selic;
   final Map<String, String> config;
   final String today;
-  const AppData(this.me, this.people, this.movements, this.goals, this.selic, this.config, this.today);
+  /// Cotação atual em reais (USD -> 5,69).
+  final Map<String, double> rates;
+  const AppData(this.me, this.people, this.movements, this.goals, this.selic, this.config, this.today, [this.rates = const {}]);
 
   /// A outra pessoa do casal (null enquanto ela ainda não entrou no app).
   Person? get partner => people.where((p) => p.id != me.id).firstOrNull;
@@ -109,5 +117,6 @@ class AppData {
         (j['selic'] as List).map((e) => SelicDay(e[0] as String, (e[1] as num).toDouble())).toList(),
         (j['config'] as Map).map((k, v) => MapEntry('$k', '$v')),
         j['hoje'] as String,
+        ((j['cotacoes'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', (v as num).toDouble())),
       );
 }

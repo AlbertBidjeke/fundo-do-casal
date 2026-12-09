@@ -37,7 +37,25 @@ CREATE TABLE IF NOT EXISTS metas (
   alvo_centavos INTEGER NOT NULL CHECK (alvo_centavos > 0),
   prazo TEXT NOT NULL,                      -- AAAA-MM
   corrigir_ipca INTEGER NOT NULL DEFAULT 0,
+  moeda TEXT NOT NULL DEFAULT 'BRL',        -- moeda do valor da meta (BRL, USD, CLP...)
   criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Cotações em reais (quanto vale 1 unidade da moeda), uma por dia, para a média histórica.
+CREATE TABLE IF NOT EXISTS cotacoes (
+  moeda TEXT NOT NULL,
+  data TEXT NOT NULL,                       -- AAAA-MM-DD
+  valor REAL NOT NULL,
+  PRIMARY KEY (moeda, data)
+);
+
+-- Última cotação de cada moeda (renovada no máximo a cada minuto).
+CREATE TABLE IF NOT EXISTS cotacao_atual (
+  moeda TEXT PRIMARY KEY,
+  valor REAL NOT NULL,
+  variacao REAL,                            -- % no dia
+  cotado_em TEXT,                           -- horário informado pela fonte
+  buscado_em INTEGER NOT NULL               -- quando o servidor buscou (ms)
 );
 
 -- Selic diária (% ao dia), série 11 do Banco Central. Preenchida pela tarefa agendada.

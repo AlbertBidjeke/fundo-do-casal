@@ -16,12 +16,22 @@ $api = Join-Path $PSScriptRoot 'api'
 
 # 1) Servidor (Cloudflare Worker): sempre publica junto, para app e servidor andarem juntos
 Push-Location $api
+# o wrangler escreve avisos normais na saída de erro; quem decide se falhou é o código de saída
+$ErrorActionPreference = 'Continue'
 try {
-    npx wrangler d1 execute fundo-do-casal --remote --file=schema.sql | Out-Null
-    npx wrangler deploy
+    npx wrangler d1 execute fundo-do-casal --remote --file=schema.sql 2>$null | Out-Null
+    if ($LASTEXITCODE) { throw 'Não consegui atualizar o banco do servidor.' }
+    # migrações: cada uma roda só se ainda faltar (bancos antigos)
+    $colunas = npx wrangler d1 execute fundo-do-casal --remote --json --command "SELECT name FROM pragma_table_info('metas')" 2>$null | Out-String
+    if ($LASTEXITCODE) { throw 'Não consegui ler o banco do servidor.' }
+    if ($colunas -notmatch '"moeda"') {
+        npx wrangler d1 execute fundo-do-casal --remote --file=migracoes/002_moeda_metas.sql 2>$null | Out-Null
+        if ($LASTEXITCODE) { throw 'Não consegui migrar o banco do servidor.' }
+    }
+    npx wrangler deploy 2>$null
     if ($LASTEXITCODE) { throw 'Não consegui publicar o servidor.' }
 }
-finally { Pop-Location }
+finally { Pop-Location; $ErrorActionPreference = 'Stop' }
 if ($SoServidor) { Write-Host 'Servidor atualizado.' -ForegroundColor Green; return }
 
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {

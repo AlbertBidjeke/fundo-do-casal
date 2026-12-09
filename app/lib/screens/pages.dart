@@ -4,9 +4,13 @@ import '../format.dart';
 import '../help.dart';
 import '../model.dart';
 import '../state.dart';
+import '../theme.dart';
 import '../widgets.dart';
 import 'aporte_sheet.dart';
 import 'goals.dart';
+
+/// Posição da pessoa no cadastro (define a cor dela).
+int personIndex(AppData d, int id) => d.people.indexWhere((p) => p.id == id).clamp(0, 99);
 
 /// Tela de uma pessoa (Eu ou a outra pessoa do casal).
 class PersonPage extends StatelessWidget {
@@ -18,27 +22,23 @@ class PersonPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final d = s.data!, p = s.portfolio!;
     final mine = person.id == d.me.id;
+    final idx = personIndex(d, person.id);
     final now = p.now(personId: person.id);
     final moves = d.movements.where((m) => m.personId == person.id).toList().reversed.toList();
     final streak = p.streak(personId: person.id);
     return RefreshIndicator(
       onRefresh: s.refresh,
-      child: ListView(padding: const EdgeInsets.only(bottom: 96), children: [
-        SectionCard(
-          title: mine ? 'Minha carteira' : 'Carteira de ${person.name}',
-          trailing: const HelpButton(Topic.tesouroReserva),
-          child: SummaryGrid(now),
-        ),
-        if (streak > 0) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Align(alignment: Alignment.centerLeft, child: StreakChip(streak, ''))),
-        SectionCard(title: 'Evolução patrimonial', child: EvolutionChart(p.monthly(personId: person.id))),
+      child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
+        HeroCard(now, gradient: Palette.hero(idx), title: mine ? 'MINHA CARTEIRA · TESOURO RESERVA' : 'CARTEIRA DE ${person.name.toUpperCase()}'),
+        if (streak > 0) StreakChip(streak, ''),
+        SectionCard(title: 'Evolução patrimonial', child: EvolutionChart(p.monthly(personId: person.id), color: Palette.person(context, idx))),
         SectionCard(
           title: 'Registros',
           trailing: const HelpButton(Topic.estimado),
           child: moves.isEmpty
-              ? Text(mine ? 'Nenhum aporte ainda. Toque em "Registrar" para começar.' : '${person.name} ainda não registrou aportes.')
+              ? Text(mine ? 'Nenhum aporte ainda. Toque em "Registrar" para começar.' : '${cap(person.name)} ainda não registrou aportes.')
               : Column(children: [
-                  for (final m in moves.take(24))
-                    MovementTile(m, onTap: mine ? () => showMovementEditor(context, s, m) : null),
+                  for (final m in moves.take(24)) MovementTile(m, onTap: mine ? () => showMovementEditor(context, s, m) : null),
                   if (moves.length > 24) Padding(padding: const EdgeInsets.all(8), child: Text('+ ${moves.length - 24} registros mais antigos')),
                 ]),
         ),
@@ -55,61 +55,91 @@ class CouplePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = s.data!, p = s.portfolio!;
-    final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
     final fund = p.fund();
     final now = p.now();
     final streak = p.streak(both: true, people: d.people.map((e) => e.id).toList());
     final goals = d.goals.where((g) => g.isCouple).toList();
     final firstDate = p.movements.where((m) => m.type == MoveType.aporte).map((m) => m.date).firstOrNull;
-    final colors = [cs.primary, cs.tertiary, cs.secondary];
+    final soft = Colors.white.withValues(alpha: 0.72);
+    final shareExample = discreet.value || fund.totalShares <= 0
+        ? null
+        : 'Hoje cada R\$ 1,00 que vocês colocaram${firstDate == null ? '' : ' desde ${dateBr(firstDate)}'} vale ${money4(fund.shareValue)}.';
+
     return RefreshIndicator(
       onRefresh: s.refresh,
-      child: ListView(padding: const EdgeInsets.only(bottom: 96), children: [
-        SectionCard(
-          title: 'Fundo do casal',
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Stat('Valor da fatia', discreet.value ? 'R\$ ••••' : money4(fund.shareValue), big: true, topic: Topic.fatia,
-                example: discreet.value || fund.totalShares <= 0
-                    ? null
-                    : 'Hoje cada R\$ 1,00 que vocês colocaram${firstDate == null ? '' : ' desde ${dateBr(firstDate)}'} vale ${money4(fund.shareValue)}.'),
-            const SizedBox(height: 16),
-            SummaryGrid(now),
-          ]),
+      child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
+        HeroCard(
+          now,
+          gradient: Palette.couple,
+          title: 'FUNDO DO CASAL',
+          extra: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => showHelp(context, Topic.fatia, example: shareExample),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
+              child: Row(children: [
+                Icon(Icons.pie_chart_outline, size: 18, color: soft),
+                const SizedBox(width: 8),
+                Text('Valor da fatia', style: t.bodyMedium?.copyWith(color: soft)),
+                const SizedBox(width: 4),
+                Icon(Icons.help_outline, size: 14, color: soft),
+                const Spacer(),
+                Text(discreet.value ? 'R\$ ••••' : money4(fund.shareValue), style: numStyle(t.titleMedium, color: Colors.white)),
+              ]),
+            ),
+          ),
         ),
+        if (streak > 0) StreakChip(streak, 'juntos'),
         if (fund.total > 0)
           SectionCard(
             title: 'Quanto é de cada um',
             child: Column(children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: SizedBox(
-                  height: 14,
-                  child: Row(children: [
-                    for (var i = 0; i < d.people.length; i++)
-                      if (fund.pct(d.people[i].id) > 0) Expanded(flex: (fund.pct(d.people[i].id) * 1000).round(), child: Container(color: colors[i % colors.length])),
-                  ]),
-                ),
-              ),
+              Row(children: [
+                for (var i = 0; i < d.people.length; i++)
+                  if (fund.pct(d.people[i].id) > 0)
+                    Expanded(
+                      flex: (fund.pct(d.people[i].id) * 1000).round(),
+                      child: Container(
+                        height: 12,
+                        margin: EdgeInsets.only(right: i < d.people.length - 1 ? 3 : 0),
+                        decoration: BoxDecoration(color: Palette.person(context, i), borderRadius: BorderRadius.circular(99)),
+                      ),
+                    ),
+              ]),
               const SizedBox(height: 12),
               for (var i = 0; i < d.people.length; i++)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: CircleAvatar(backgroundColor: colors[i % colors.length], radius: 8),
-                  title: Text(d.people[i].id == d.me.id ? '${d.people[i].name} (você)' : d.people[i].name),
-                  subtitle: Text('${(fund.byPerson[d.people[i].id]?.shares ?? 0).toStringAsFixed(2).replaceAll('.', ',')} fatias'),
-                  trailing: Text('${money(fund.byPerson[d.people[i].id]?.value ?? 0)}\n${pct(fund.pct(d.people[i].id))}', textAlign: TextAlign.right),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(children: [
+                    PersonAvatar(d.people[i].name, Palette.person(context, i)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(d.people[i].id == d.me.id ? '${cap(d.people[i].name)} (você)' : cap(d.people[i].name),
+                            style: t.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
+                        Text('${(fund.byPerson[d.people[i].id]?.shares ?? 0).toStringAsFixed(2).replaceAll('.', ',')} fatias',
+                            style: numStyle(t.bodySmall, weight: FontWeight.w400, color: Palette.muted(context))),
+                      ]),
+                    ),
+                    Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      Text(money(fund.byPerson[d.people[i].id]?.value ?? 0), style: numStyle(t.bodyLarge)),
+                      Text(pct(fund.pct(d.people[i].id)), style: numStyle(t.bodySmall, weight: FontWeight.w500, color: Palette.person(context, i))),
+                    ]),
+                  ]),
                 ),
             ]),
           ),
-        if (streak > 0) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Align(alignment: Alignment.centerLeft, child: StreakChip(streak, 'com os dois'))),
-        SectionCard(title: 'Evolução patrimonial do casal', child: EvolutionChart(p.monthly())),
+        SectionCard(title: 'Evolução patrimonial do casal', child: EvolutionChart(p.monthly(), color: Theme.of(context).colorScheme.primary)),
         for (final g in goals) GoalCard(s, g),
         SectionCard(
           title: 'Últimos registros',
           child: d.movements.isEmpty
               ? const Text('Nenhum registro ainda.')
               : Column(children: [
-                  for (final m in d.movements.reversed.take(8)) MovementTile(m, who: d.person(m.personId).name),
+                  for (final m in d.movements.reversed.take(8))
+                    MovementTile(m, who: cap(d.person(m.personId).name), whoColor: Palette.person(context, personIndex(d, m.personId))),
                 ]),
         ),
       ]),

@@ -67,7 +67,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Código de convite',
                       hintText: 'ABCD-2345',
-                      border: OutlineInputBorder(),
                     ),
                     onChanged: (_) => setState(() => _error = null),
                     onSubmitted: (_) => _complete ? _enter(() => widget.s.api.loginCode(_code.text)) : null,
