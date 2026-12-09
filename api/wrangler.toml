@@ -7,7 +7,7 @@ compatibility_date = "2026-11-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "fundo-do-casal"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "f4439020-8ecd-4aff-8225-7a97256efe3c"
 
 # Atualiza a Selic diária todo dia às 9h e às 21h (horário de Brasília)
 [triggers]
