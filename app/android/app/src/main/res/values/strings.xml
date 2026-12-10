@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Atalhos ao segurar o ícone do app -->
+    <string name="atalho_aporte_curto">Aporte</string>
+    <string name="atalho_aporte">Registrar aporte</string>
+    <string name="atalho_moeda_curto">Moeda</string>
+    <string name="atalho_moeda">Registrar compra de moeda</string>
+</resources>

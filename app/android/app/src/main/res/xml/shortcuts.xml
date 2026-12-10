@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Atalhos ao segurar o ícone do app. O app abre com o desbloqueio normal e só depois mostra a tela do atalho. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="aporte"
+        android:enabled="true"
+        android:icon="@drawable/ic_atalho_aporte"
+        android:shortcutShortLabel="@string/atalho_aporte_curto"
+        android:shortcutLongLabel="@string/atalho_aporte">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="br.pessoal.fundo_casal"
+            android:targetClass="br.pessoal.fundo_casal.MainActivity">
+            <extra android:name="atalho" android:value="aporte" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="moeda"
+        android:enabled="true"
+        android:icon="@drawable/ic_atalho_moeda"
+        android:shortcutShortLabel="@string/atalho_moeda_curto"
+        android:shortcutLongLabel="@string/atalho_moeda">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="br.pessoal.fundo_casal"
+            android:targetClass="br.pessoal.fundo_casal.MainActivity">
+            <extra android:name="atalho" android:value="moeda" />
+        </intent>
+    </shortcut>
+</shortcuts>

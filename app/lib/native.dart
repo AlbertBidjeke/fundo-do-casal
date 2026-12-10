@@ -9,9 +9,10 @@ class Native {
   static bool get available => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   /// Agenda (ou cancela) o lembrete mensal no dia escolhido, às 9h.
-  static Future<bool> setReminder({required bool on, required int day}) async {
+  /// [doneMonth] (AAAA-MM): último mês em que a pessoa aportou ou registrou que pulou; nesse mês o lembrete não toca.
+  static Future<bool> setReminder({required bool on, required int day, String? doneMonth}) async {
     if (!available) return false;
-    return await _ch.invokeMethod<bool>('setReminder', {'on': on, 'day': day}) ?? false;
+    return await _ch.invokeMethod<bool>('setReminder', {'on': on, 'day': day, 'feito': doneMonth}) ?? false;
   }
 
   /// O app foi aberto pela notificação do lembrete? (consome o aviso)
@@ -38,6 +39,12 @@ class Native {
   static Future<void> setDeadlines(List<Map<String, Object?>> list) async {
     if (!available) return;
     await _ch.invokeMethod<bool>('setDeadlines', {'lista': list});
+  }
+
+  /// Atalho do ícone que abriu o app: "aporte", "moeda" ou null. (consome o aviso)
+  static Future<String?> openedFromShortcut() async {
+    if (!available) return null;
+    return await _ch.invokeMethod<String>('openedFromShortcut');
   }
 
   /// O app foi aberto pela notificação do resumo? (consome o aviso)

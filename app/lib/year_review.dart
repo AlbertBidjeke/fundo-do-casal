@@ -3,6 +3,7 @@
 import 'dart:math' as math;
 
 import 'calc.dart';
+import 'inflation.dart';
 import 'milestones.dart';
 import 'model.dart';
 import 'state.dart';
@@ -36,6 +37,8 @@ class YearReview {
   final List<CashBought> cash;
   final List<Milestone> milestones;
   final double selicYear; // quanto a Selic rendeu no período (0,12 = 12%)
+  /// Selic × IPCA de janeiro até o último mês com IPCA publicado (null: ainda sem IPCA do ano).
+  final InflationYear? inflation;
   final Snapshot otherStart, otherEnd; // outros investimentos
   final double otherFlow; // aplicado − resgatado nos outros investimentos
   final List<GoalForecast> forecasts;
@@ -62,6 +65,7 @@ class YearReview {
     required this.cash,
     required this.milestones,
     required this.selicYear,
+    this.inflation,
     required this.otherStart,
     required this.otherEnd,
     required this.otherFlow,
@@ -212,6 +216,7 @@ YearReview yearReview(AppState s, int year) {
     cash: cashBy.values.toList(),
     milestones: milestones(s).done.where((m) => m.date.startsWith(ys)).toList(),
     selicYear: (s.selic?.factor(startDate, endDate) ?? 1) - 1,
+    inflation: s.selic == null ? null : inflationYear(d, s.selic!, p, year: year),
     otherStart: inv.totalAt(startDate),
     otherEnd: inv.totalAt(endDate),
     otherFlow: inv.netFlow(startDate, endDate),

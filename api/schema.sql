@@ -131,6 +131,13 @@ CREATE TABLE IF NOT EXISTS selic (
   taxa REAL NOT NULL
 );
 
+-- IPCA mensal do IBGE (variação % no mês), para comparar o rendimento com a inflação.
+-- O servidor busca todo dia (sai por volta do dia 10); o ipca_historico.ps1 é a reserva.
+CREATE TABLE IF NOT EXISTS ipca (
+  mes TEXT PRIMARY KEY,                     -- AAAA-MM
+  variacao REAL NOT NULL                    -- % no mês (0.33 = 0,33%)
+);
+
 -- Regras do fundo do casal (chave/valor).
 CREATE TABLE IF NOT EXISTS config (
   chave TEXT PRIMARY KEY,

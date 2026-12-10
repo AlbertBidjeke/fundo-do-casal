@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 
 import '../calc.dart';
@@ -36,6 +37,7 @@ class TripPage extends StatefulWidget {
 
 class _TripPageState extends State<TripPage> {
   AppState get s => widget.s;
+  bool _fabWide = true;
 
   @override
   void initState() {
@@ -84,11 +86,23 @@ class _TripPageState extends State<TripPage> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        tooltip: 'Registrar compra',
+        isExtended: _fabWide,
         onPressed: () => showPurchaseEditor(context, s, g, null),
         icon: const Icon(Icons.add_shopping_cart),
         label: const Text('Registrar compra'),
       ),
-      body: RefreshIndicator(
+      body: NotificationListener<UserScrollNotification>(
+        onNotification: (n) {
+          final wide = switch (n.direction) {
+            ScrollDirection.reverse => false,
+            ScrollDirection.forward => true,
+            ScrollDirection.idle => n.metrics.pixels <= 0 ? true : _fabWide,
+          };
+          if (n.metrics.axis == Axis.vertical && wide != _fabWide) setState(() => _fabWide = wide);
+          return false;
+        },
+        child: RefreshIndicator(
         onRefresh: s.refresh,
         child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
           // destaque: contagem regressiva e quanto já está garantido
@@ -143,6 +157,9 @@ class _TripPageState extends State<TripPage> {
               ]),
             ),
           ),
+
+          // linha do tempo até a ida, com os prazos
+          if (days > 0) _TimelineCard(s, g, trip),
 
           // previsto × pago
           if (trip.plan.isNotEmpty) _PlanCard(s, g, trip),
@@ -252,6 +269,7 @@ class _TripPageState extends State<TripPage> {
           if (missing <= 0 && trip.purchases.isNotEmpty)
             Padding(padding: const EdgeInsets.all(16), child: InfoBox(Icons.celebration_outlined, 'Tudo garantido para a viagem!', color: gain)),
         ]),
+        ),
       ),
     );
   }
@@ -313,6 +331,250 @@ class _TripPageState extends State<TripPage> {
 }
 
 /// Previsto no orçamento × pago de verdade, com o botão para levar os valores reais ao orçamento.
+enum _Kind { task, done, late, cancel }
+
+class _Event {
+  final String date, label;
+  final _Kind kind;
+  const _Event(this.date, this.label, this.kind);
+}
+
+/// Linha do tempo de hoje até a ida: tarefas do checklist com prazo e prazos de cancelamento grátis.
+class _TimelineCard extends StatelessWidget {
+  final AppState s;
+  final Goal g;
+  final TripStatus trip;
+  const _TimelineCard(this.s, this.g, this.trip);
+
+  static const _monthNames = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+  @override
+  Widget build(BuildContext context) {
+    final d = s.data!;
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final muted = Palette.muted(context);
+    final today = d.today, end = trip.tripDay;
+    final total = daysBetween(today, end);
+    final events = <_Event>[
+      for (final c in d.checklist)
+        if (c.goalId == g.id && c.deadline != null && c.deadline!.compareTo(end) <= 0 && !(c.done && c.deadline!.compareTo(today) < 0))
+          _Event(
+            c.deadline!,
+            c.item,
+            c.done
+                ? _Kind.done
+                : c.deadline!.compareTo(today) < 0
+                ? _Kind.late
+                : _Kind.task,
+          ),
+      for (final p in trip.deadlines)
+        if (p.cancelUntil!.compareTo(end) <= 0) _Event(p.cancelUntil!, 'Cancelar grátis: ${p.description}', _Kind.cancel),
+    ]..sort((a, b) => a.date.compareTo(b.date));
+    final late = events.where((e) => e.kind == _Kind.late).toList();
+    final next = events.where((e) => e.kind == _Kind.task || e.kind == _Kind.cancel).firstOrNull;
+    Color colorOf(_Kind k) => switch (k) {
+      _Kind.done => Palette.gain(context),
+      _Kind.late => Palette.loss(context),
+      _Kind.task => Palette.gold(context),
+      _Kind.cancel => cs.primary,
+    };
+    Widget dot(_Kind k, {double size = 12}) {
+      final c = colorOf(k);
+      if (k == _Kind.cancel) {
+        return Transform.rotate(
+          angle: 0.785398,
+          child: Container(
+            width: size * 0.8,
+            height: size * 0.8,
+            decoration: BoxDecoration(
+              color: Palette.card(context),
+              border: Border.all(color: c, width: 2),
+            ),
+          ),
+        );
+      }
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: k == _Kind.task ? Palette.card(context) : c,
+          border: Border.all(color: k == _Kind.task ? c : Palette.card(context), width: 2),
+        ),
+      );
+    }
+
+    String inDays(String date) {
+      final n = daysBetween(today, date);
+      return n == 0
+          ? 'hoje'
+          : n == 1
+          ? 'amanhã'
+          : 'em $n dias';
+    }
+
+    return SectionCard(
+      title: 'Até a viagem',
+      trailing: Text(total == 1 ? '1 dia' : '$total dias', style: numStyle(t.titleSmall, color: muted)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, box) {
+              final w = box.maxWidth;
+              const x0 = 7.0, lineY = 14.0;
+              final x1 = w - 16;
+              double xOf(String date) => x0 + (x1 - x0) * (daysBetween(today, date) / total).clamp(0.0, 1.0);
+              // começo de cada mês entre hoje e a ida, com rótulo quando há espaço
+              final ticks = <(double, String)>[];
+              final t0 = parseIso(today);
+              for (var k = 1; ; k++) {
+                final m = DateTime.utc(t0.year, t0.month + k, 1);
+                final iso = isoDate(m);
+                if (iso.compareTo(end) >= 0) break;
+                ticks.add((xOf(iso), _monthNames[m.month - 1]));
+              }
+              final labels = <(double, String)>[];
+              var lastX = x0 + 22; // não encosta no "hoje"
+              for (final (x, name) in ticks) {
+                if (x - lastX >= 26 && x1 - x >= 30) {
+                  labels.add((x, name));
+                  lastX = x;
+                }
+              }
+              return SizedBox(
+                height: 44,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      left: x0,
+                      right: w - x1,
+                      top: lineY - 1,
+                      child: Container(height: 2, color: Palette.soft(context)),
+                    ),
+                    for (final (x, _) in ticks)
+                      Positioned(
+                        left: x - 0.5,
+                        top: lineY + 4,
+                        child: Container(width: 1, height: 5, color: muted.withValues(alpha: 0.5)),
+                      ),
+                    for (final (x, name) in labels)
+                      Positioned(
+                        left: x - 14,
+                        width: 28,
+                        top: lineY + 12,
+                        child: Text(
+                          name,
+                          textAlign: TextAlign.center,
+                          style: t.labelSmall?.copyWith(color: muted),
+                        ),
+                      ),
+                    Positioned(
+                      left: 0,
+                      top: lineY + 12,
+                      child: Text(
+                        'hoje',
+                        style: t.labelSmall?.copyWith(color: muted, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    Positioned(
+                      right: 0,
+                      top: lineY + 12,
+                      child: Text(
+                        dateBr(end).substring(0, 5),
+                        style: numStyle(t.labelSmall, weight: FontWeight.w700, color: muted),
+                      ),
+                    ),
+                    // hoje
+                    Positioned(
+                      left: x0 - 6,
+                      top: lineY - 6,
+                      child: Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(shape: BoxShape.circle, color: cs.onSurface),
+                      ),
+                    ),
+                    // ida
+                    Positioned(
+                      left: x1 - 2,
+                      top: lineY - 10,
+                      child: Icon(Icons.flight_takeoff, size: 20, color: cs.onSurface),
+                    ),
+                    for (final e in events)
+                      Positioned(
+                        left: xOf(e.date) - 9,
+                        top: lineY - 9,
+                        child: Tooltip(
+                          message: '${e.label} · ${dateBr(e.date)}',
+                          triggerMode: TooltipTriggerMode.tap,
+                          child: SizedBox(width: 18, height: 18, child: Center(child: dot(e.kind))),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          if (late.isNotEmpty)
+            Text(
+              late.length == 1 ? 'Atrasada: ${late.first.label} (era ${dateBr(late.first.date).substring(0, 5)})' : '${late.length} tarefas atrasadas',
+              style: t.bodyMedium?.copyWith(color: Palette.loss(context), fontWeight: FontWeight.w600),
+            ),
+          if (next != null)
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: 'Próximo: ',
+                    style: t.bodyMedium?.copyWith(color: muted),
+                  ),
+                  TextSpan(
+                    text: next.label,
+                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  TextSpan(
+                    text: ' · ${inDays(next.date)} (${dateBr(next.date).substring(0, 5)})',
+                    style: t.bodyMedium?.copyWith(color: muted),
+                  ),
+                ],
+              ),
+            )
+          else if (events.isEmpty)
+            Text('Dê prazos às tarefas do checklist para vê-las aqui.', style: t.bodySmall?.copyWith(color: muted)),
+          if (events.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 14,
+              runSpacing: 4,
+              children: [
+                for (final (k, label) in const [
+                  (_Kind.task, 'a fazer'),
+                  (_Kind.done, 'feita'),
+                  (_Kind.late, 'atrasada'),
+                  (_Kind.cancel, 'cancelamento grátis'),
+                ])
+                  if (events.any((e) => e.kind == k))
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        dot(k, size: 10),
+                        const SizedBox(width: 5),
+                        Text(label, style: t.labelSmall?.copyWith(color: muted)),
+                      ],
+                    ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _PlanCard extends StatelessWidget {
   final AppState s;
   final Goal g;

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../budget.dart';
 import '../calc.dart';
 import '../currency.dart';
+import '../deadline.dart';
 import '../format.dart';
 import '../help.dart';
 import '../model.dart';
@@ -79,19 +80,102 @@ class _TripButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final trip = TripStatus(s, g);
     final n = trip.purchases.length;
-    final days = trip.daysLeft;
-    final parts = [
-      n == 0 ? 'Registrar compras' : n == 1 ? '1 compra' : '$n compras',
-      if (days > 0) days == 1 ? 'falta 1 dia' : 'faltam $days dias',
-      if (trip.deadlines.isNotEmpty) 'prazo de cancelamento',
+    final todo = s.data!.checklist.where((c) => c.goalId == g.id && !c.done).length;
+    final cancel = trip.deadlines.length;
+    final details = [
+      n == 0 ? 'nenhuma compra ainda' : n == 1 ? '1 compra' : '$n compras',
+      if (todo > 0) todo == 1 ? '1 tarefa a fazer' : '$todo tarefas a fazer',
+      if (cancel > 0) cancel == 1 ? '1 prazo de cancelamento' : '$cancel prazos de cancelamento',
     ];
+    final t = Theme.of(context).textTheme;
     return FilledButton.tonalIcon(
-      style: FilledButton.styleFrom(alignment: Alignment.centerLeft, minimumSize: const Size.fromHeight(44)),
+      style: FilledButton.styleFrom(
+        alignment: Alignment.centerLeft,
+        minimumSize: const Size.fromHeight(56),
+        padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+      ),
       onPressed: () => openTrip(context, s, g),
-      icon: const Icon(Icons.luggage_outlined, size: 20),
+      icon: const Icon(Icons.luggage_outlined, size: 22),
       label: Row(children: [
-        Expanded(child: Text('Viagem · ${parts.join(' · ')}', overflow: TextOverflow.ellipsis)),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            const Text('Viagem'),
+            Text(details.join(' · '), overflow: TextOverflow.ellipsis, style: t.bodySmall?.copyWith(color: Palette.muted(context))),
+          ]),
+        ),
         const Icon(Icons.chevron_right, size: 20),
+      ]),
+    );
+  }
+}
+
+/// Selo do prazo: "jul/2027 · faltam 7 meses". Verde, dourado nos últimos 3 meses, vermelho se passou.
+class DeadlineSeal extends StatelessWidget {
+  final String today;
+  final Goal g;
+  final bool done;
+  const DeadlineSeal(this.today, this.g, {this.done = false, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final info = deadlineInfo(today, g.deadline, tripDate: g.tripDate);
+    final color = done
+        ? Palette.gain(context)
+        : switch (info.tone) {
+            DeadlineTone.ok => Palette.gain(context),
+            DeadlineTone.soon => Palette.gold(context),
+            DeadlineTone.passed => Palette.loss(context),
+          };
+    final text = done ? '${info.when} · concluída' : '${info.when} · ${info.left}';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(99)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(done ? Icons.event_available : g.tripDate != null ? Icons.flight_takeoff : Icons.calendar_month_outlined, size: 15, color: color),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            text,
+            overflow: TextOverflow.ellipsis,
+            style: numStyle(Theme.of(context).textTheme.labelMedium, weight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Barra de progresso da meta com a marca de onde deveriam estar hoje pelo plano.
+class GoalBar extends StatelessWidget {
+  final double value;
+  final double? today;
+  final Color color;
+  const GoalBar(this.value, this.today, this.color, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final mark = today;
+    final showMark = mark != null && mark > 0.02 && mark < 0.995;
+    return LayoutBuilder(
+      builder: (context, box) => Stack(clipBehavior: Clip.none, children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(99),
+          child: LinearProgressIndicator(value: value, minHeight: 10, color: color, backgroundColor: Palette.soft(context)),
+        ),
+        if (showMark)
+          Positioned(
+            left: box.maxWidth * mark - 1.5,
+            top: -4,
+            bottom: -4,
+            child: Container(
+              width: 3,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.onSurface,
+                borderRadius: BorderRadius.circular(2),
+                border: Border.all(color: Palette.card(context), width: 0.5),
+              ),
+            ),
+          ),
       ]),
     );
   }
@@ -170,7 +254,7 @@ class GoalCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(g.name, style: t.titleMedium),
-                        Text('$owner · até ${deadlineBr(g.deadline)}', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
+                        Text(owner, style: t.bodySmall?.copyWith(color: Palette.muted(context))),
                       ],
                     ),
                   ),
@@ -183,7 +267,9 @@ class GoalCard extends StatelessWidget {
                     ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
+              DeadlineSeal(d.today, g, done: p.status == GoalStatus.concluida),
+              const SizedBox(height: 14),
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: Column(
@@ -221,16 +307,18 @@ class GoalCard extends StatelessWidget {
                         Pill(_statusText(p.status), color: color),
                       ],
                     ),
-                    const SizedBox(height: 12),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(99),
-                      child: LinearProgressIndicator(value: p.pct, minHeight: 10, color: color, backgroundColor: Palette.soft(context)),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${pct(p.pct)} do caminho',
-                      style: numStyle(t.labelMedium, weight: FontWeight.w600, color: Palette.muted(context)),
-                    ),
+                    const SizedBox(height: 14),
+                    GoalBar(p.pct, p.status == GoalStatus.concluida ? null : p.plannedPct, color),
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      Text('${pct(p.pct)} do caminho', style: numStyle(t.labelMedium, weight: FontWeight.w600, color: Palette.muted(context))),
+                      const Spacer(),
+                      if (p.status != GoalStatus.concluida && p.plannedPct != null && p.plannedPct! > 0.02 && p.plannedPct! < 0.995) ...[
+                        Container(width: 3, height: 12, decoration: BoxDecoration(color: Theme.of(context).colorScheme.onSurface, borderRadius: BorderRadius.circular(2))),
+                        const SizedBox(width: 6),
+                        Text('esperado hoje: ${pct(p.plannedPct!)}', style: numStyle(t.labelMedium, weight: FontWeight.w400, color: Palette.muted(context))),
+                      ],
+                    ]),
                     if (p.status != GoalStatus.concluida) ...[
                       const SizedBox(height: 12),
                       InfoBox(
@@ -288,6 +376,77 @@ class GoalsPage extends StatelessWidget {
           SimulatorCard(s),
         ],
       ),
+    );
+  }
+}
+
+/// Grade de meses de um ano, com setas para trocar o ano. Meses fora de [first]..[last] ficam apagados.
+class _MonthGrid extends StatefulWidget {
+  final String value, first, last; // AAAA-MM
+  final ValueChanged<String> onChanged;
+  const _MonthGrid({required this.value, required this.first, required this.last, required this.onChanged});
+  @override
+  State<_MonthGrid> createState() => _MonthGridState();
+}
+
+class _MonthGridState extends State<_MonthGrid> {
+  late int _year = int.parse(widget.value.substring(0, 4));
+  static const _names = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+  @override
+  void didUpdateWidget(_MonthGrid old) {
+    super.didUpdateWidget(old);
+    if (old.value != widget.value) _year = int.parse(widget.value.substring(0, 4)); // atalho escolhido: mostra o ano dele
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    final firstY = int.parse(widget.first.substring(0, 4)), lastY = int.parse(widget.last.substring(0, 4));
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 2, 6, 10),
+      decoration: BoxDecoration(color: Palette.soft(context), borderRadius: BorderRadius.circular(18)),
+      child: Column(children: [
+        Row(children: [
+          IconButton(tooltip: 'Ano anterior', onPressed: _year > firstY ? () => setState(() => _year--) : null, icon: const Icon(Icons.chevron_left)),
+          Expanded(child: Text('$_year', textAlign: TextAlign.center, style: numStyle(t.titleMedium))),
+          IconButton(tooltip: 'Próximo ano', onPressed: _year < lastY ? () => setState(() => _year++) : null, icon: const Icon(Icons.chevron_right)),
+        ]),
+        GridView.count(
+          crossAxisCount: 4,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 6,
+          crossAxisSpacing: 6,
+          childAspectRatio: 2.4,
+          children: [
+            for (var m = 1; m <= 12; m++)
+              Builder(builder: (context) {
+                final ym = '$_year-${m.toString().padLeft(2, '0')}';
+                final selected = ym == widget.value;
+                final enabled = ym.compareTo(widget.first) >= 0 && ym.compareTo(widget.last) <= 0;
+                return Material(
+                  color: selected ? cs.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(99),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(99),
+                    onTap: enabled ? () => widget.onChanged(ym) : null,
+                    child: Center(
+                      child: Text(
+                        _names[m - 1],
+                        style: t.labelLarge?.copyWith(
+                          color: selected ? cs.onPrimary : cs.onSurface.withValues(alpha: enabled ? 1 : 0.3),
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+          ],
+        ),
+      ]),
     );
   }
 }
@@ -491,6 +650,30 @@ class _GoalEditorState extends State<_GoalEditor> {
   /// Reais por 1 unidade da moeda da meta (null: sem cotação ainda).
   double? get _rate => widget.s.rate(_currency);
 
+  /// Valor exato de cada campo de dinheiro na última troca de moeda e o texto que ficou no campo:
+  /// trocar de bandeira e voltar devolve os números digitados, sem somar arredondamentos.
+  final Map<TextEditingController, (double, String)> _exact = {};
+
+  /// Troca a moeda da meta convertendo pela cotação do dia o que já foi digitado (orçamento e valor da meta).
+  /// Sem cotação de uma das moedas, os números ficam como estão.
+  void _setCurrency(String to) {
+    final from = _currency;
+    if (to == from) return;
+    final rf = widget.s.rate(from), rt = widget.s.rate(to);
+    if (rf != null && rt != null && rf > 0 && rt > 0) {
+      for (final c in [_lodging, _food, _tours, if (!_useBudget) _target]) {
+        final kept = _exact[c];
+        final v = kept != null && kept.$2 == c.text ? kept.$1 : (parseCents(c.text) ?? 0) / 100;
+        if (v <= 0) continue;
+        final (exact, shown) = convertAmount(v, rf, rt, to, ceil: c == _target);
+        c.text = _num(shown);
+        _exact[c] = (exact, c.text);
+      }
+    }
+    _currency = to;
+    _syncTarget();
+  }
+
   /// Recalcula o valor da meta a partir do orçamento (arredonda para cima).
   void _syncTarget() {
     if (!_useBudget) return;
@@ -504,17 +687,104 @@ class _GoalEditorState extends State<_GoalEditor> {
 
   Future<void> _pickTripDate() async {
     final now = parseIso(widget.s.data!.today);
+    final last = DateTime.utc(now.year + 10);
+    var initial = _tripDate != null ? parseIso(_tripDate!) : DateTime.utc(int.parse(_deadline.substring(0, 4)), int.parse(_deadline.substring(5, 7)), 1);
+    if (initial.isBefore(now)) initial = now; // data antiga ou começo do mês atual: o calendário abre em hoje
+    if (initial.isAfter(last)) initial = last;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _tripDate != null ? parseIso(_tripDate!) : DateTime.utc(int.parse(_deadline.substring(0, 4)), int.parse(_deadline.substring(5, 7)), 1),
+      helpText: 'Data da ida',
+      initialDate: initial,
       firstDate: now,
-      lastDate: DateTime.utc(now.year + 10),
+      lastDate: last,
     );
     if (picked == null) return;
     setState(() {
       _tripDate = isoDate(picked);
       _deadline = _tripDate!.substring(0, 7); // o prazo passa a ser o mês da viagem
+      _editMonth = false;
     });
+  }
+
+  /// Viagem com data: o mês do prazo fica recolhido (é o mês da ida), mas dá para mudar.
+  bool _editMonth = false;
+
+  /// Quanto por mês o prazo escolhido pede, com o que já está guardado e o rendimento.
+  String? _effect() {
+    final s = widget.s, d = s.data!;
+    final c = parseCents(_target.text);
+    final rate = _rate;
+    if (c == null || c <= 0 || rate == null || rate <= 0) return null;
+    final g = widget.g;
+    var current = s.portfolio?.now(personId: _couple ? null : (g?.personId ?? d.me.id)).gross ?? 0;
+    if (g != null) current += s.purchasedBrl(g) + s.investedFor(g);
+    final target = c / 100 * rate;
+    if (current >= target) return 'O que já está guardado cobre esta meta.';
+    final left = math.max(0, monthsUntil(d.today, _deadline));
+    if (left == 0) return 'O prazo é este mês: faltam ${money(target - current)}.';
+    final when = deadlineBr(_deadline);
+    final m = monthlyContribution(current, target, left, s.monthlyRate);
+    if (m <= 0) return 'Só com o rendimento do que já está guardado, chega lá em $when.';
+    return _couple && d.people.length > 1
+        ? 'Até $when: ${money(m)} por mês, ou ${money(m / 2)} para cada um.'
+        : 'Até $when: ${money(m)} por mês.';
+  }
+
+  /// Bloco "Quando": data da ida (viagem) ou mês do prazo, com atalhos e quanto isso pede por mês.
+  Widget _whenBlock(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final muted = Palette.muted(context);
+    final today = widget.s.data!.today;
+    final effect = _effect();
+    final grid = _MonthGrid(
+      value: _deadline,
+      first: today.substring(0, 7),
+      last: _plusMonths(today, 120),
+      onChanged: (m) => setState(() => _deadline = m),
+    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Quando', style: t.labelLarge),
+      const SizedBox(height: 8),
+      if (_isTrip) ...[
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), alignment: Alignment.centerLeft),
+              onPressed: _pickTripDate,
+              icon: const Icon(Icons.flight_takeoff),
+              label: Text(_tripDate == null ? 'Escolher a data da ida' : 'Ida em ${dateBr(_tripDate!)}'),
+            ),
+          ),
+          if (_tripDate != null) IconButton(tooltip: 'Tirar data', onPressed: () => setState(() => _tripDate = null), icon: const Icon(Icons.close)),
+        ]),
+        const SizedBox(height: 8),
+        if (_tripDate != null && !_editMonth)
+          Row(children: [
+            Expanded(child: Text('Juntar o dinheiro até ${deadlineBr(_deadline)}', style: t.bodyMedium?.copyWith(color: muted))),
+            TextButton(onPressed: () => setState(() => _editMonth = true), child: const Text('Mudar')),
+          ])
+        else ...[
+          Text(_tripDate == null ? 'Ainda sem data? Escolha só o mês:' : 'Juntar o dinheiro até:', style: t.bodySmall?.copyWith(color: muted)),
+          const SizedBox(height: 6),
+          grid,
+        ],
+      ] else ...[
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          for (final (n, label) in const [(6, '6 meses'), (12, '1 ano'), (24, '2 anos')])
+            ChoiceChip(
+              label: Text(label),
+              selected: _deadline == _plusMonths(today, n),
+              onSelected: (_) => setState(() => _deadline = _plusMonths(today, n)),
+            ),
+        ]),
+        const SizedBox(height: 8),
+        grid,
+      ],
+      if (effect != null) ...[
+        const SizedBox(height: 10),
+        InfoBox(Icons.lightbulb_outline, effect, color: Palette.gold(context)),
+      ],
+    ]);
   }
   bool _busy = false;
   String? _error;
@@ -538,9 +808,6 @@ class _GoalEditorState extends State<_GoalEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final today = widget.s.data!.today;
-    final months = [for (var n = 1; n <= 120; n++) _plusMonths(today, n)];
-    if (!months.contains(_deadline)) months.insert(0, _deadline);
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(24, 0, 24, 24 + MediaQuery.of(context).viewInsets.bottom),
@@ -564,10 +831,7 @@ class _GoalEditorState extends State<_GoalEditor> {
                 items: [
                   for (final c in [brl, ...currencies]) DropdownMenuItem(value: c.code, child: Text('${c.flag}  ${c.name} (${c.code})')),
                 ],
-                onChanged: (v) => setState(() {
-                  _currency = v!;
-                  _syncTarget();
-                }),
+                onChanged: (v) => setState(() => _setCurrency(v!)),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -599,26 +863,8 @@ class _GoalEditorState extends State<_GoalEditor> {
                   ),
                 ),
               ?_inflationHint(context),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _deadline,
-                decoration: const InputDecoration(labelText: 'Prazo'),
-                items: [for (final m in months) DropdownMenuItem(value: m, child: Text(deadlineBr(m)))],
-                onChanged: (v) => setState(() => _deadline = v!),
-              ),
-              if (_isTrip) ...[
-                const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _pickTripDate,
-                      icon: const Icon(Icons.flight_takeoff),
-                      label: Text(_tripDate == null ? 'Data da ida (opcional)' : 'Ida em ${dateBr(_tripDate!)}'),
-                    ),
-                  ),
-                  if (_tripDate != null) IconButton(tooltip: 'Tirar data', onPressed: () => setState(() => _tripDate = null), icon: const Icon(Icons.close)),
-                ]),
-              ],
+              const SizedBox(height: 16),
+              _whenBlock(context),
               const SizedBox(height: 12),
               Text('País da viagem (aparece a bandeira)', style: Theme.of(context).textTheme.labelLarge),
               const SizedBox(height: 8),
@@ -628,14 +874,17 @@ class _GoalEditorState extends State<_GoalEditor> {
                 children: [
                   for (final c in [brl, ...currencies])
                     ChoiceChip(
-                      label: Text(c.flag, style: const TextStyle(fontSize: 20)),
+                      label: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text(c.flag, style: const TextStyle(fontSize: 18)),
+                        const SizedBox(width: 6),
+                        Text(c.shortCountry),
+                      ]),
                       tooltip: c.country,
                       selected: _icon == 'pais:${c.countryCode}',
                       onSelected: (_) => setState(() {
                         _icon = 'pais:${c.countryCode}';
-                        _currency = planCurrencyOf(c.code); // sugere a moeda do país (ou dólar, se a moeda dele perde valor rápido)
-                        _syncTarget();
-                        if (_name.text.trim().isEmpty) _name.text = 'Viagem ${c.country}';
+                        _setCurrency(planCurrencyOf(c.code)); // sugere a moeda do país (ou dólar, se a moeda dele perde valor rápido)
+                        _name.text = goalNameForCountry(_name.text, c); // o nome acompanha a bandeira
                       }),
                     ),
                 ],
@@ -720,10 +969,7 @@ class _GoalEditorState extends State<_GoalEditor> {
         action: usingPlan
             ? null
             : TextButton(
-                onPressed: () => setState(() {
-                  _currency = plan;
-                  _syncTarget();
-                }),
+                onPressed: () => setState(() => _setCurrency(plan)),
                 child: const Text('Usar dólar'),
               ),
       ),

@@ -268,6 +268,14 @@ class _YearReviewPageState extends State<YearReviewPage> {
         if (r.selicYear > 0)
           _line(context, Icons.show_chart,
               'A Selic rendeu ${pct(r.selicYear)}${r.partial ? ' até agora' : ' no ano'}: R\$ 1.000 aplicados em 1º de janeiro viraram ${money(1000 * (1 + r.selicYear), always: true)}.'),
+        if (r.inflation != null)
+          _line(
+            context,
+            Icons.local_grocery_store_outlined,
+            'A inflação (IPCA) foi ${pct(r.inflation!.ipca)} de janeiro a ${monthName('${r.inflation!.to}-01')}: '
+            '${r.inflation!.real >= 0 ? 'o fundo rendeu ${pct(r.inflation!.real)} acima dela' : 'o fundo ficou ${pct(-r.inflation!.real)} abaixo dela'}, antes do imposto.',
+            color: r.inflation!.real >= 0 ? gain : null,
+          ),
         if (r.withdrawn > 0)
           _line(context, Icons.outbox_outlined,
               'Saiu do fundo: ${money(r.withdrawn)}${r.tripSpent >= r.withdrawn - 0.005 ? ', tudo para a viagem' : r.tripSpent > 0 ? ', sendo ${money(r.tripSpent)} para a viagem' : ''}.'),

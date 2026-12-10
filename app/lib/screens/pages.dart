@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../calc.dart';
+import '../chart.dart';
 import '../format.dart';
 import '../help.dart';
 import '../model.dart';
@@ -8,10 +10,44 @@ import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'aporte_sheet.dart';
+import 'couple_cards.dart';
 import 'goals.dart';
 import 'investments.dart';
 import 'summary_sheet.dart';
 import 'year_review.dart';
+
+String _saqueLabel(Movement m) {
+  var n = m.note?.trim() ?? '';
+  // saque automático de uma compra da viagem: o que importa é o item (o gráfico encurta se não couber)
+  const trip = 'Compra da viagem: ';
+  if (n.startsWith(trip)) n = n.substring(trip.length).trim();
+  return n.isEmpty ? 'Saque' : 'Saque · $n';
+}
+
+/// Saques marcados no gráfico, no dia em que aconteceram.
+List<ChartMark> chartSaques(AppData d, {int? personId}) => [
+  for (final m in d.movements)
+    if (m.type == MoveType.saque && (personId == null || m.personId == personId)) ChartMark(m.date, _saqueLabel(m)),
+];
+
+/// Meta mais próxima (do casal ou da pessoa) para desenhar no gráfico, com o ritmo dos últimos 3 meses.
+ChartGoal? chartGoal(AppState s, {int? personId}) {
+  final d = s.data!;
+  final month = d.today.substring(0, 7);
+  final list = d.goals.where((g) => (personId == null ? g.isCouple : g.personId == personId) && g.deadline.compareTo(month) > 0).toList()
+    ..sort((a, b) => a.deadline.compareTo(b.deadline));
+  final t = parseIso(d.today);
+  final from = isoDate(DateTime.utc(t.year, t.month - 2, 1));
+  final pace = d.movements
+          .where((m) => m.type == MoveType.aporte && (personId == null || m.personId == personId) && m.date.compareTo(from) >= 0)
+          .fold(0.0, (a, m) => a + m.amount) /
+      3;
+  for (final g in list) {
+    final level = s.goalTargetBrl(g) - s.purchasedBrl(g) - s.investedFor(g);
+    if (level > 0) return ChartGoal(g.name, level, g.deadline, pace, s.monthlyRate);
+  }
+  return null;
+}
 
 /// Posição da pessoa no cadastro (define a cor dela).
 int personIndex(AppData d, int id) => d.people.indexWhere((p) => p.id == id).clamp(0, 99);
@@ -37,7 +73,15 @@ class PersonPage extends StatelessWidget {
         HeroCard(now, gradient: Palette.hero(idx), title: mine ? 'MINHA CARTEIRA · TESOURO RESERVA' : 'CARTEIRA DE ${person.name.toUpperCase()}'),
         if (streak > 0) StreakChip(streak, ''),
         OtherInvestmentsCard(s, person),
-        SectionCard(title: 'Evolução patrimonial', child: EvolutionChart(p.monthly(personId: person.id), color: Palette.person(context, idx))),
+        SectionCard(
+          title: 'Evolução patrimonial',
+          child: EvolutionChart(
+            p.monthly(personId: person.id),
+            color: Palette.person(context, idx),
+            marks: chartSaques(d, personId: person.id),
+            goal: chartGoal(s, personId: person.id),
+          ),
+        ),
         SectionCard(
           title: 'Registros',
           trailing: const HelpButton(Topic.estimado),
@@ -98,6 +142,7 @@ class CouplePage extends StatelessWidget {
           ),
         ),
         if (streak > 0) StreakChip(streak, 'juntos'),
+        CombinadoCard(s),
         YearReviewTile(s),
         SummaryTile(s),
         WealthCard(s),
@@ -140,7 +185,21 @@ class CouplePage extends StatelessWidget {
                 ),
             ]),
           ),
-        SectionCard(title: 'Evolução patrimonial do casal', child: EvolutionChart(p.monthly(), color: Theme.of(context).colorScheme.primary)),
+        Builder(builder: (context) {
+          final base = p.monthly();
+          final layers = d.people.length < 2
+              ? const <ChartLayer>[]
+              : [
+                  for (var k = 0; k < d.people.length; k++)
+                    ChartLayer(cap(d.people[k].name), Palette.person(context, k), alignTo(base, p.monthly(personId: d.people[k].id))),
+                ];
+          return SectionCard(
+            title: 'Evolução patrimonial do casal',
+            child: EvolutionChart(base, color: Theme.of(context).colorScheme.primary, layers: layers, marks: chartSaques(d), goal: chartGoal(s)),
+          );
+        }),
+        AportesCalendarCard(s),
+        InflationCard(s),
         for (final g in goals) GoalCard(s, g),
         MilestonesCard(s),
         SectionCard(

@@ -14,6 +14,7 @@ import java.time.ZonedDateTime
  * Lembrete mensal do aporte: uma notificação no dia escolhido, às 9h.
  * Tocar nela abre o app direto nos botões de valor ("Aportei R$ 100").
  * Funciona sem servidor: o Android guarda o alarme e o refaz depois de reiniciar o celular.
+ * Quem já aportou no mês (ou registrou que pulou) não recebe: cada celular avisa só o próprio dono.
  */
 object Reminder {
     const val ACTION = "br.pessoal.fundo_casal.LEMBRETE_APORTE"
@@ -28,6 +29,14 @@ object Reminder {
     fun enabled(ctx: Context) = prefs(ctx).getBoolean("on", false)
     fun day(ctx: Context) = prefs(ctx).getInt("day", 5)
     fun asked(ctx: Context) = prefs(ctx).getBoolean("asked", false)
+
+    /** Último mês (AAAA-MM) em que a pessoa aportou ou registrou que pulou: nesse mês o lembrete fica quieto. */
+    fun setDone(ctx: Context, month: String?) = prefs(ctx).edit().putString("feito", month).apply()
+    fun doneThisMonth(ctx: Context): Boolean {
+        val now = ZonedDateTime.now()
+        val month = "%04d-%02d".format(now.year, now.monthValue)
+        return prefs(ctx).getString("feito", null) == month
+    }
     fun markAsked(ctx: Context) = prefs(ctx).edit().putBoolean("asked", true).apply()
 
     fun set(ctx: Context, on: Boolean, day: Int) {
@@ -81,7 +90,8 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.action) {
             Reminder.ACTION -> if (Reminder.enabled(ctx)) {
-                Reminder.post(ctx)
+                // quem já aportou neste mês não recebe o lembrete (o outro recebe no celular dele)
+                if (!Reminder.doneThisMonth(ctx)) Reminder.post(ctx)
                 Reminder.schedule(ctx)
             }
             CurrencyAlert.ACTION -> if (CurrencyAlert.codes(ctx).isNotEmpty()) {

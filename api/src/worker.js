@@ -1,5 +1,5 @@
 // API do Fundo do Casal (Cloudflare Worker + D1).
-// Sem IA: só leitura/escrita no banco e a Selic diária do Banco Central.
+// Sem IA: só leitura/escrita no banco, a Selic diária do Banco Central e o IPCA mensal do IBGE.
 //
 // Login: cada celular entra uma vez com um código de convite de uso único (gerado pelo
 // convite.ps1). Depois disso o aparelho guarda uma sessão própria, que pode ser cancelada.
@@ -31,6 +31,7 @@ export default {
   },
   async scheduled(_ev, env, ctx) {
     ctx.waitUntil(atualizarSelic(env));
+    ctx.waitUntil(atualizarIpca(env).catch((e) => console.error('ipca', e)));
     ctx.waitUntil(atualizarHistorico(env).then(() => atualizarCotacaoAtual(env)).catch((e) => console.error('cotações', e)));
   },
 };
@@ -180,7 +181,7 @@ async function dados(env, ctx, eu) {
   const temCotacao = await env.DB.prepare('SELECT COUNT(*) AS n FROM cotacao_atual').first();
   if (!temCotacao.n) await atualizarCotacaoAtual(env).catch((e) => console.error('cotações', e));
 
-  const [pessoas, movimentos, metas, selic, config, cotacoesAtuais, compras, quedas, checklist, investimentos, invMovs] = await Promise.all([
+  const [pessoas, movimentos, metas, selic, config, cotacoesAtuais, compras, quedas, checklist, investimentos, invMovs, ipca] = await Promise.all([
     env.DB.prepare('SELECT * FROM pessoas ORDER BY id').all(),
     env.DB.prepare('SELECT id, pessoa_id, ativo, data, tipo, valor_centavos, status, origem, obs FROM movimentos ORDER BY data, id').all(),
     env.DB.prepare('SELECT * FROM metas ORDER BY prazo, id').all(),
@@ -195,7 +196,10 @@ async function dados(env, ctx, eu) {
     env.DB.prepare("SELECT * FROM checklist ORDER BY COALESCE(prazo, '9999-12-31'), id").all(),
     env.DB.prepare('SELECT * FROM investimentos ORDER BY id').all(),
     env.DB.prepare('SELECT * FROM inv_movimentos ORDER BY data, id').all(),
+    // inflação desde 2026 (o casal começou em 2026); sem a tabela ainda, a tela abre sem ela
+    env.DB.prepare("SELECT mes, variacao FROM ipca WHERE mes >= '2026-01' ORDER BY mes").all().catch(() => ({ results: [] })),
   ]);
+  if (!ipca.results.length) ctx.waitUntil(atualizarIpca(env).catch((e) => console.error('ipca', e)));
   return json({
     eu: pessoaPublica(eu),
     pessoas: pessoas.results.map(pessoaPublica),
@@ -209,6 +213,7 @@ async function dados(env, ctx, eu) {
     checklist: checklist.results,
     investimentos: investimentos.results.map((x) => ({ ...x, isento: !!x.isento })),
     inv_movimentos: invMovs.results,
+    ipca: ipca.results.map((x) => [x.mes, x.variacao]),
     hoje: hojeBR(),
   });
 }
@@ -645,6 +650,29 @@ async function selicReserva(env, inicio, fim, motivo) {
   for (let d = inicio; d <= fim; d = somarDias(d, 1)) {
     const dia = new Date(d + 'T12:00:00Z').getUTCDay();
     if (dia !== 0 && dia !== 6) stmts.push(env.DB.prepare('INSERT OR IGNORE INTO selic (data, taxa) VALUES (?, ?)').bind(d, diaria));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+  return stmts.length;
+}
+
+/* ------------------------------------------------------------------ inflação */
+// IPCA mensal do IBGE (tabela 1737, variável 63 = variação no mês, em %). Gratuito e sem chave.
+// Sai por volta do dia 10 do mês seguinte. Se o IBGE recusar a Cloudflare, o ipca_historico.ps1 (publicar.ps1) preenche.
+const IPCA_URL = 'https://servicodados.ibge.gov.br/api/v3/agregados/1737/periodos/-24/variaveis/63?localidades=N1%5Ball%5D';
+
+async function atualizarIpca(env) {
+  const ultimo = await env.DB.prepare('SELECT MAX(mes) AS m FROM ipca').first();
+  const [a, m] = hojeBR().slice(0, 7).split('-').map(Number);
+  const mesPassado = m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`;
+  if (ultimo?.m && ultimo.m >= mesPassado) return 0; // já tem o último publicado
+  const r = await fetch(IPCA_URL, { headers: { Accept: 'application/json', 'User-Agent': 'fundo-do-casal/1.0' } });
+  if (!r.ok) throw new Error(`IBGE respondeu ${r.status}`);
+  const serie = (await r.json())?.[0]?.resultados?.[0]?.series?.[0]?.serie ?? {};
+  const stmts = [];
+  for (const [p, v] of Object.entries(serie)) {
+    const x = parseFloat(v);
+    if (!/^\d{6}$/.test(p) || !Number.isFinite(x) || Math.abs(x) > 50) continue; // "..." = mês ainda sem número
+    stmts.push(env.DB.prepare('INSERT OR REPLACE INTO ipca (mes, variacao) VALUES (?, ?)').bind(`${p.slice(0, 4)}-${p.slice(4)}`, x));
   }
   if (stmts.length) await env.DB.batch(stmts);
   return stmts.length;

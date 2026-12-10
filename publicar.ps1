@@ -32,6 +32,8 @@ try {
     }
     # histórico da Selic desde janeiro de 2026 (retrospectiva e outros investimentos): só baixa o que faltar. Se falhar, publica assim mesmo.
     try { & (Join-Path $api 'selic_historico.ps1') -Remoto } catch { Write-Warning "O histórico da Selic ficou para depois: $_" }
+    # inflação (IPCA do IBGE): o servidor também busca sozinho; aqui garante os meses caso o IBGE recuse a Cloudflare
+    try { & (Join-Path $api 'ipca_historico.ps1') -Remoto } catch { Write-Warning "O IPCA ficou para depois: $_" }
     npx wrangler deploy 2>$null
     if ($LASTEXITCODE) { throw 'Não consegui publicar o servidor.' }
 }

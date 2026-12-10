@@ -1,12 +1,15 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config.dart';
+import 'currency.dart';
 import 'format.dart';
 import 'native.dart';
+import 'plan.dart';
 import 'screens/aporte_sheet.dart';
 import 'screens/currencies.dart';
 import 'screens/goals.dart';
@@ -14,9 +17,12 @@ import 'screens/login.dart';
 import 'screens/pages.dart';
 import 'screens/settings.dart';
 import 'screens/summary_sheet.dart';
+import 'screens/trip_page.dart';
 import 'milestones.dart';
+import 'model.dart';
 import 'state.dart';
 import 'theme.dart';
+import 'trip.dart';
 import 'update.dart';
 
 Future<void> main() async {
@@ -34,6 +40,10 @@ class FundoApp extends StatelessWidget {
     return MaterialApp(
       title: 'Fundo do Casal',
       debugShowCheckedModeBanner: false,
+      // Tudo em português, inclusive o calendário e os botões padrão (Cancelar, OK...)
+      locale: const Locale('pt', 'BR'),
+      supportedLocales: const [Locale('pt', 'BR')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
       home: const Root(),
@@ -158,6 +168,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   int _tab = 0;
+  bool _fabWide = true; // "Registrar" com texto; vira só "+" enquanto a pessoa rola a tela para baixo
   AppState get s => widget.s;
 
   @override
@@ -183,7 +194,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState st) {
-    if (st == AppLifecycleState.resumed) _checkReminder();
+    // espera um instante: se o app trancou por inatividade, esta tela sai e o aviso fica para depois do desbloqueio
+    if (st == AppLifecycleState.resumed) {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        if (mounted) _checkReminder();
+      });
+    }
   }
 
   Future<void> _boot() async {
@@ -202,6 +218,46 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (await Native.openedFromSummary() && mounted) {
       await showMonthSummary(context, s);
     }
+    final shortcut = await Native.openedFromShortcut();
+    if (!mounted) return;
+    if (shortcut == 'aporte') await showAporteSheet(context, s);
+    if (shortcut == 'moeda') await _buyCurrency();
+  }
+
+  /// Atalho "Registrar compra de moeda": abre a compra na viagem (pergunta qual, se houver mais de uma).
+  Future<void> _buyCurrency() async {
+    final d = s.data!;
+    final trips = d.goals.where((g) => isAbroad(g) && TripStatus(s, g).daysLeft >= 0).toList();
+    if (trips.isEmpty) {
+      setState(() => _tab = d.partner == null ? 2 : 3); // aba Metas
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Crie uma meta de viagem para o exterior para registrar compras de moeda.')));
+      return;
+    }
+    var g = trips.first;
+    if (trips.length > 1) {
+      final picked = await showModalBottomSheet<Goal>(
+        context: context,
+        showDragHandle: true,
+        builder: (context) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('Compra de moeda para qual viagem?', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            for (final t in trips)
+              ListTile(
+                leading: Text(t.country == null ? '✈️' : flagOf(t.country!), style: const TextStyle(fontSize: 24)),
+                title: Text(t.name),
+                onTap: () => Navigator.pop(context, t),
+              ),
+            const SizedBox(height: 8),
+          ]),
+        ),
+      );
+      if (picked == null || !mounted) return;
+      g = picked;
+    }
+    final country = g.country == null ? null : countryOf(g.country!);
+    final code = g.currencyPlan?.currency ?? (g.currency != 'BRL' ? g.currency : country == null ? 'USD' : planCurrencyOf(country.code));
+    await showPurchaseEditor(context, s, g, null, item: 'moeda', currency: code);
   }
 
   /// Comemora os marcos alcançados desde a última vez que o app abriu.
@@ -283,18 +339,36 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             content: Text('Quando a outra pessoa entrar com o convite dela, a tela dela aparece aqui.'),
             actions: [SizedBox.shrink()],
           ),
-        Expanded(child: pages[tab].$4),
+        Expanded(
+          child: NotificationListener<UserScrollNotification>(
+            onNotification: (n) {
+              final wide = switch (n.direction) {
+                ScrollDirection.reverse => false,
+                ScrollDirection.forward => true,
+                ScrollDirection.idle => n.metrics.pixels <= 0 ? true : _fabWide,
+              };
+              if (n.metrics.axis == Axis.vertical && wide != _fabWide) setState(() => _fabWide = wide);
+              return false;
+            },
+            child: pages[tab].$4,
+          ),
+        ),
       ]),
       floatingActionButton: pages[tab].$1 == 'Moedas'
           ? null
           : FloatingActionButton.extended(
-        onPressed: () => showAporteSheet(context, s),
-        icon: const Icon(Icons.add),
-        label: const Text('Registrar'),
-      ),
+              tooltip: 'Registrar aporte ou saque',
+              isExtended: _fabWide,
+              onPressed: () => showAporteSheet(context, s),
+              icon: const Icon(Icons.add),
+              label: const Text('Registrar'),
+            ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
+        onDestinationSelected: (i) => setState(() {
+          _tab = i;
+          _fabWide = true;
+        }),
         destinations: [for (final p in pages) NavigationDestination(icon: Icon(p.$2), selectedIcon: Icon(p.$3), label: p.$1)],
       ),
     );

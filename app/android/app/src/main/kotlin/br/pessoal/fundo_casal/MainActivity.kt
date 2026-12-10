@@ -16,6 +16,8 @@ class MainActivity : FlutterFragmentActivity() {
     private val notifReq = 5021
     private var notifThen: (() -> Unit)? = null
     private var notifResult: MethodChannel.Result? = null
+    /** Atalho do ícone que abriu o app ("aporte" ou "moeda"), até o app mostrar a tela dele. */
+    @Volatile private var pendingShortcut: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -27,6 +29,7 @@ class MainActivity : FlutterFragmentActivity() {
                     "setReminder" -> {
                         val on = call.argument<Boolean>("on") == true
                         val day = call.argument<Int>("day") ?: 5
+                        Reminder.setDone(this, call.argument<String>("feito"))
                         when {
                             !on -> { Reminder.set(this, false, day); result.success(false) }
                             notifGranted() -> { Reminder.set(this, true, day); result.success(true) }
@@ -62,6 +65,11 @@ class MainActivity : FlutterFragmentActivity() {
                         val list = call.argument<List<Map<String, Any?>>>("lista") ?: emptyList()
                         Deadlines.set(this, list)
                         result.success(notifGranted())
+                    }
+                    "openedFromShortcut" -> {
+                        val v = pendingShortcut
+                        pendingShortcut = null
+                        result.success(v)
                     }
                     "openedFromReminder" -> {
                         val v = Reminder.pendingOpen
@@ -107,6 +115,11 @@ class MainActivity : FlutterFragmentActivity() {
         if (i?.getBooleanExtra(Reminder.EXTRA_OPEN, false) == true) {
             Reminder.pendingOpen = true
             i.removeExtra(Reminder.EXTRA_OPEN)
+        }
+        val shortcut = i?.getStringExtra("atalho")
+        if (shortcut == "aporte" || shortcut == "moeda") {
+            pendingShortcut = shortcut
+            i?.removeExtra("atalho")
         }
     }
 

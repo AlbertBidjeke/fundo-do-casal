@@ -300,8 +300,12 @@ class GoalProgress {
   final int monthsLeft;
   final double monthlyNeeded;
   final GoalStatus status;
-  const GoalProgress(this.current, this.target, this.monthsLeft, this.monthlyNeeded, this.status);
+  /// Onde deveriam estar hoje pelo plano (linha reta do valor na criação até a meta no prazo).
+  /// null quando não faz sentido marcar: meta recém-criada, concluída ou com o prazo vencido.
+  final double? planned;
+  const GoalProgress(this.current, this.target, this.monthsLeft, this.monthlyNeeded, this.status, {this.planned});
   double get pct => target <= 0 ? 0 : math.min(1.0, current / target);
+  double? get plannedPct => planned == null || target <= 0 ? null : (planned! / target).clamp(0.0, 1.0);
 }
 
 /// Meses inteiros de [from] (AAAA-MM-DD) até o fim do mês [deadline] (AAAA-MM).
@@ -341,7 +345,7 @@ GoalProgress goalProgress({
       : current >= planned * 0.9
           ? GoalStatus.umPoucoAtras
           : GoalStatus.precisaReforcar;
-  return GoalProgress(current, target, left, needed, status);
+  return GoalProgress(current, target, left, needed, status, planned: elapsed == 0 || elapsed >= total ? null : planned);
 }
 
 /// Simulador "e se": em quantos meses [current] chega a [target] aportando [monthly] por mês.

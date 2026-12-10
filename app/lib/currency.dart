@@ -12,6 +12,8 @@ class CurrencyInfo {
 
   /// Bandeira em emoji a partir do código do país (CL -> 🇨🇱).
   String get flag => flagOf(countryCode);
+  /// Nome curto do país, para caber ao lado da bandeira.
+  String get shortCountry => countryCode == 'US' ? 'EUA' : country;
   int get decimals => small ? 0 : 2;
 }
 
@@ -57,6 +59,59 @@ CurrencyInfo? currencyOf(String code) => code == 'BRL' ? brl : currencies.where(
 /// Países que podem aparecer na meta (bandeira no lugar do ícone).
 CurrencyInfo? countryOf(String countryCode) =>
     countryCode == 'BR' ? brl : currencies.where((c) => c.countryCode == countryCode).firstOrNull;
+
+/// Artigo de cada país ("o Chile", "a Argentina", "os Estados Unidos"); o que não está aqui é "o".
+const _articles = {'US': 'os', 'EU': 'a', 'AR': 'a', 'BO': 'a', 'CO': 'a'};
+
+/// Preposição + artigo, pelo artigo do país: ao/à/aos, no/na/nos, do/da/dos, pelo/pela/pelos, o/a/os.
+const _withArticle = {
+  'a': {'o': 'ao', 'a': 'à', 'os': 'aos'},
+  'em': {'o': 'no', 'a': 'na', 'os': 'nos'},
+  'de': {'o': 'do', 'a': 'da', 'os': 'dos'},
+  'por': {'o': 'pelo', 'a': 'pela', 'os': 'pelos'},
+  '': {'o': 'o', 'a': 'a', 'os': 'os'},
+};
+const _prepOf = {
+  'ao': 'a', 'à': 'a', 'aos': 'a', 'no': 'em', 'na': 'em', 'nos': 'em', 'do': 'de', 'da': 'de', 'dos': 'de',
+  'pelo': 'por', 'pela': 'por', 'pelos': 'por', 'o': '', 'a': '', 'os': '',
+};
+
+RegExp _countryIn(String country) => RegExp(
+  '(?<!\\p{L})(?:(${_prepOf.keys.join('|')})\\s+)?${RegExp.escape(country)}(?!\\p{L})',
+  caseSensitive: false,
+  unicode: true,
+);
+
+/// Nome da meta depois de escolher a bandeira de [to]. Vazio vira "Viagem Chile"; um nome que cita
+/// outro país da lista passa a citar [to] ("Viagem ao Chile" -> "Viagem à Argentina"). Um nome sem
+/// país ("Lua de mel") ou que já cita [to] ("Chile e Argentina") fica como está.
+String goalNameForCountry(String name, CurrencyInfo to) {
+  if (name.trim().isEmpty) return 'Viagem ${to.country}';
+  if (_countryIn(to.country).hasMatch(name)) return name;
+  for (final from in [brl, ...currencies]) {
+    final m = _countryIn(from.country).firstMatch(name);
+    if (m == null) continue;
+    final prep = m.group(1);
+    var lead = '';
+    if (prep != null) {
+      lead = _withArticle[_prepOf[prep.toLowerCase()]]![_articles[to.countryCode] ?? 'o']!;
+      if (prep[0] != prep[0].toLowerCase()) lead = lead[0].toUpperCase() + lead.substring(1);
+      lead += ' ';
+    }
+    return name.replaceRange(m.start, m.end, '$lead${to.country}');
+  }
+  return name;
+}
+
+/// Converte um valor digitado para a moeda [to] pelas cotações em reais (reais por 1 unidade de cada moeda).
+/// Devolve o valor exato, para converter de novo sem somar arredondamentos, e o valor para mostrar no campo:
+/// sem centavos nas moedas de valor baixo; [ceil] arredonda para cima (valor da meta).
+(double, double) convertAmount(double v, double rateFrom, double rateTo, String to, {bool ceil = false}) {
+  final exact = v * rateFrom / rateTo;
+  final cents = (exact * 100).round() / 100;
+  final shown = ceil ? cents.ceilToDouble() : (currencyOf(to)?.small ?? false) ? exact.roundToDouble() : cents;
+  return (exact, shown);
+}
 
 String flagOf(String countryCode) =>
     String.fromCharCodes(countryCode.toUpperCase().codeUnits.map((c) => 0x1F1E6 + c - 0x41));

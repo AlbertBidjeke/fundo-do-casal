@@ -15,6 +15,17 @@ import 'since_last.dart';
 /// Preferência local: notificação do resumo do mês (ligada por padrão).
 const summaryPrefKey = 'resumo_mensal';
 
+/// Último mês (AAAA-MM) em que eu aportei ou registrei que pulei: o lembrete desse mês não precisa tocar.
+String? lastDoneMonth(AppData d) {
+  String? last;
+  for (final m in d.movements) {
+    if (m.personId != d.me.id || m.type == MoveType.saque) continue;
+    final ym = m.date.substring(0, 7);
+    if (last == null || ym.compareTo(last) > 0) last = ym;
+  }
+  return last;
+}
+
 /// Estado do app: dados do servidor + cálculos prontos para as telas.
 class AppState extends ChangeNotifier {
   final api = Api();
@@ -42,7 +53,7 @@ class AppState extends ChangeNotifier {
       yearChangeVsUsd
         ..clear()
         ..addAll(d.yearVsUsd);
-      await Native.setReminder(on: d.me.reminderOn, day: d.me.reminderDay);
+      await Native.setReminder(on: d.me.reminderOn, day: d.me.reminderDay, doneMonth: lastDoneMonth(d));
       await Native.setSummary(on: (await SharedPreferences.getInstance()).getBool(summaryPrefKey) ?? true);
       await Native.setDeadlines(nativeDeadlines(d));
     } on ApiError catch (e) {

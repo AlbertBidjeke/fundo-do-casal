@@ -268,13 +268,16 @@ class AppData {
   final List<ChecklistItem> checklist;
   final List<Investment> investments;
   final List<InvMove> invMoves;
+  /// IPCA do IBGE: variação % de cada mês (AAAA-MM -> 0,33), desde 2026.
+  final Map<String, double> ipca;
   const AppData(this.me, this.people, this.movements, this.goals, this.selic, this.config, this.today,
       [this.rates = const {},
       this.purchases = const [],
       this.yearVsUsd = const {},
       this.checklist = const [],
       this.investments = const [],
-      this.invMoves = const []]);
+      this.invMoves = const [],
+      this.ipca = const {}]);
 
   /// A outra pessoa do casal (null enquanto ela ainda não entrou no app).
   Person? get partner => people.where((p) => p.id != me.id).firstOrNull;
@@ -294,5 +297,6 @@ class AppData {
         [for (final c in (j['checklist'] as List? ?? const [])) ChecklistItem.fromJson(c as Map<String, dynamic>)],
         [for (final c in (j['investimentos'] as List? ?? const [])) Investment.fromJson(c as Map<String, dynamic>)],
         [for (final c in (j['inv_movimentos'] as List? ?? const [])) InvMove.fromJson(c as Map<String, dynamic>)],
+        {for (final e in (j['ipca'] as List? ?? const [])) '${(e as List)[0]}': (e[1] as num).toDouble()},
       );
 }

@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../currency.dart';
+import '../format.dart';
+import '../model.dart';
 import '../help.dart';
 import '../native.dart';
 import '../state.dart';
@@ -123,7 +125,7 @@ class _CurrenciesPageState extends State<CurrenciesPage> with WidgetsBindingObse
         padding: const EdgeInsets.only(top: 4, bottom: 104),
         children: [
           _OpportunityCard(below),
-          for (final x in q.list) _QuoteCard(x, watched: _watch.contains(x.code), onBell: () => _toggle(x.code)),
+          for (final x in q.list) _QuoteCard(x, watched: _watch.contains(x.code), onBell: () => _toggle(x.code), paid: _paidAvg(x.code)),
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
             child: Text(
@@ -202,11 +204,26 @@ class _OpportunityCard extends StatelessWidget {
   }
 }
 
+extension on State<CurrenciesPage> {
+  /// Preço médio pago nas compras de moeda das viagens (reais por unidade). null se ainda não comprou.
+  double? _paidAvg(String code) {
+    var amount = 0.0, brl = 0.0;
+    for (final p in widget.s.data?.purchases ?? const <Purchase>[]) {
+      if (p.item != 'moeda' || p.currency != code || p.value <= 0) continue;
+      amount += p.value;
+      brl += p.brl;
+    }
+    return amount <= 0 ? null : brl / amount;
+  }
+}
+
 class _QuoteCard extends StatelessWidget {
   final Quote q;
   final bool watched;
   final VoidCallback onBell;
-  const _QuoteCard(this.q, {required this.watched, required this.onBell});
+  /// Preço médio pago nas compras desta moeda (reais por unidade), se já comprou.
+  final double? paid;
+  const _QuoteCard(this.q, {required this.watched, required this.onBell, this.paid});
 
   @override
   Widget build(BuildContext context) {
@@ -278,7 +295,7 @@ class _QuoteCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (q.history.length >= 5) ...[const SizedBox(height: 12), Padding(padding: const EdgeInsets.only(right: 8), child: _Spark(q))],
+              if (q.history.length >= 5) ...[const SizedBox(height: 12), Padding(padding: const EdgeInsets.only(right: 8), child: _Spark(q, paid: paid))],
               const SizedBox(height: 12),
               Padding(
                 padding: const EdgeInsets.only(right: 8),
@@ -312,11 +329,12 @@ class _QuoteCard extends StatelessWidget {
 /// Gráfico pequeno dos últimos 90 dias, com a média de 1 ano tracejada.
 class _Spark extends StatelessWidget {
   final Quote q;
-  const _Spark(this.q);
+  final double? paid;
+  const _Spark(this.q, {this.paid});
   @override
   Widget build(BuildContext context) {
     final h = q.history;
-    final values = [for (final e in h) e.$2, ?q.avg365];
+    final values = [for (final e in h) e.$2, ?q.avg365, ?paid];
     final lo = values.reduce((a, b) => a < b ? a : b), hi = values.reduce((a, b) => a > b ? a : b);
     final pad = (hi - lo) * 0.15 + hi * 0.001;
     final color = q.belowAverage ? Palette.gain(context) : Theme.of(context).colorScheme.primary;
@@ -334,11 +352,13 @@ class _Spark extends StatelessWidget {
               borderData: FlBorderData(show: false),
               titlesData: const FlTitlesData(show: false),
               lineTouchData: const LineTouchData(enabled: false),
-              extraLinesData: q.avg365 == null
+              extraLinesData: q.avg365 == null && paid == null
                   ? null
                   : ExtraLinesData(
                       horizontalLines: [
-                        HorizontalLine(y: q.avg365!, color: Palette.muted(context).withValues(alpha: 0.7), strokeWidth: 1, dashArray: const [4, 4]),
+                        if (q.avg365 != null)
+                          HorizontalLine(y: q.avg365!, color: Palette.muted(context).withValues(alpha: 0.7), strokeWidth: 1, dashArray: const [4, 4]),
+                        if (paid != null) HorizontalLine(y: paid!, color: Palette.gold(context), strokeWidth: 1.5, dashArray: const [2, 3]),
                       ],
                     ),
               lineBarsData: [
@@ -364,6 +384,21 @@ class _Spark extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text('Últimos 90 dias · tracejado = média de 1 ano', style: label),
+        if (paid != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Row(children: [
+              for (var k = 0; k < 3; k++)
+                Container(width: 3, height: 3, margin: const EdgeInsets.only(right: 2), decoration: BoxDecoration(color: Palette.gold(context), shape: BoxShape.circle)),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  discreet.value ? 'pontilhado = o preço médio que vocês pagaram' : 'pontilhado = vocês pagaram em média R\$ ${rateText(paid!)}',
+                  style: label,
+                ),
+              ),
+            ]),
+          ),
       ],
     );
   }

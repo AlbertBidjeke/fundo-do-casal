@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../calc.dart';
 import '../currency.dart';
+import '../chart.dart';
 import '../format.dart';
 import '../help.dart';
 import '../investments.dart';
@@ -297,7 +298,7 @@ class _InvestmentPageState extends State<InvestmentPage> {
                   ),
               ]),
             ),
-          if (months.length >= 2) SectionCard(title: 'Evolução', child: EvolutionChart(months, color: Palette.person(context, idx))),
+          if (months.length >= 2) SectionCard(title: 'Evolução', child: EvolutionChart(months, color: Palette.person(context, idx), marks: [for (final m in moves) if (m.type == 'resgate') ChartMark(m.date, 'Resgate')])),
           SectionCard(
             title: 'Registros',
             child: moves.isEmpty
