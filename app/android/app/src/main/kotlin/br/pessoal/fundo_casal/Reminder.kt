@@ -94,8 +94,15 @@ class ReminderReceiver : BroadcastReceiver() {
                     }
                 }.start()
             }
+            MonthlySummary.ACTION -> if (MonthlySummary.enabled(ctx)) {
+                MonthlySummary.post(ctx)
+                MonthlySummary.schedule(ctx)
+            }
+            Deadlines.ACTION -> Deadlines.check(ctx)
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                if (Deadlines.hasAny(ctx)) Deadlines.schedule(ctx)
                 if (Reminder.enabled(ctx)) Reminder.schedule(ctx)
+                if (MonthlySummary.enabled(ctx)) MonthlySummary.schedule(ctx)
                 if (CurrencyAlert.codes(ctx).isNotEmpty()) CurrencyAlert.schedule(ctx)
             }
         }

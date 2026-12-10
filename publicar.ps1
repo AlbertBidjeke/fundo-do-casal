@@ -1,4 +1,4 @@
-# Publica uma nova versão do app "Fundo do Casal" no GitHub.
+﻿# Publica uma nova versão do app "Fundo do Casal" no GitHub.
 # O app no celular encontra a versão nova sozinho e oferece o botão "Atualizar agora".
 #
 # Uso:   .\publicar.ps1 "O que mudou nesta versão"
@@ -24,10 +24,14 @@ try {
     # migrações: cada uma roda só se ainda faltar (bancos antigos)
     $colunas = npx wrangler d1 execute fundo-do-casal --remote --json --command "SELECT name FROM pragma_table_info('metas')" 2>$null | Out-String
     if ($LASTEXITCODE) { throw 'Não consegui ler o banco do servidor.' }
-    if ($colunas -notmatch '"moeda"') {
-        npx wrangler d1 execute fundo-do-casal --remote --file=migracoes/002_moeda_metas.sql 2>$null | Out-Null
-        if ($LASTEXITCODE) { throw 'Não consegui migrar o banco do servidor.' }
+    foreach ($mig in @(@('moeda', '002_moeda_metas.sql'), @('orcamento', '003_orcamento_metas.sql'), @('ida', '004_ida_metas.sql'), @('plano_moeda', '005_plano_moeda.sql'))) {
+        if ($colunas -notmatch ('"' + $mig[0] + '"')) {
+            npx wrangler d1 execute fundo-do-casal --remote --file=migracoes/$($mig[1]) 2>$null | Out-Null
+            if ($LASTEXITCODE) { throw "Não consegui migrar o banco do servidor ($($mig[1]))." }
+        }
     }
+    # histórico da Selic desde janeiro de 2026 (retrospectiva e outros investimentos): só baixa o que faltar. Se falhar, publica assim mesmo.
+    try { & (Join-Path $api 'selic_historico.ps1') -Remoto } catch { Write-Warning "O histórico da Selic ficou para depois: $_" }
     npx wrangler deploy 2>$null
     if ($LASTEXITCODE) { throw 'Não consegui publicar o servidor.' }
 }

@@ -2,19 +2,25 @@ import 'package:material_ui/material_ui.dart';
 
 import '../calc.dart';
 import '../format.dart';
+import '../milestones.dart';
 import '../model.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'summary_sheet.dart';
 
 /// Registro rápido: um toque no valor do mês.
-Future<void> showAporteSheet(BuildContext context, AppState s, {bool fromReminder = false}) {
-  return showModalBottomSheet<void>(
+Future<void> showAporteSheet(BuildContext context, AppState s, {bool fromReminder = false}) async {
+  await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (ctx) => _AporteSheet(s, fromReminder),
   );
+  // o aporte pode ter acabado de bater um marco
+  if (!context.mounted) return;
+  final news = await newMilestones(s);
+  if (news.isNotEmpty && context.mounted) await showCelebration(context, news);
 }
 
 class _AporteSheet extends StatefulWidget {

@@ -38,8 +38,75 @@ CREATE TABLE IF NOT EXISTS metas (
   prazo TEXT NOT NULL,                      -- AAAA-MM
   corrigir_ipca INTEGER NOT NULL DEFAULT 0,
   moeda TEXT NOT NULL DEFAULT 'BRL',        -- moeda do valor da meta (BRL, USD, CLP...)
+  orcamento TEXT,                           -- orçamento da viagem (JSON), opcional
+  ida TEXT,                                 -- data da ida da viagem (AAAA-MM-DD), opcional
+  plano_moeda TEXT,                         -- plano de compra de moeda (JSON), opcional
+  criado_por INTEGER,                       -- quem criou a meta
   criado_em TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Checklist da viagem: tarefas com prazo opcional (o celular avisa 3 dias antes).
+CREATE TABLE IF NOT EXISTS checklist (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  meta_id INTEGER NOT NULL,
+  item TEXT NOT NULL,
+  prazo TEXT,                               -- AAAA-MM-DD, opcional
+  feito_em TEXT,                            -- quando foi marcado como feito
+  feito_por INTEGER,
+  criado_por INTEGER,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_checklist_meta ON checklist(meta_id);
+
+-- Outros investimentos de cada pessoa (CDB, LCI/LCA, Tesouro Selic, prefixado, moeda guardada...).
+-- Guarda só o que foi informado; o rendimento é calculado no celular com a Selic.
+CREATE TABLE IF NOT EXISTS investimentos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pessoa_id INTEGER NOT NULL REFERENCES pessoas(id),
+  nome TEXT NOT NULL,
+  tipo TEXT NOT NULL CHECK (tipo IN ('selic', 'cdi', 'pre', 'moeda', 'manual')),
+  taxa REAL,                                -- % do CDI (cdi) ou % ao ano (pre)
+  isento INTEGER NOT NULL DEFAULT 0,        -- LCI/LCA: sem imposto de renda
+  moeda TEXT,                               -- tipo 'moeda': USD, EUR...
+  vencimento TEXT,                          -- AAAA-MM-DD, opcional
+  meta_id INTEGER,                          -- conta para esta meta (opcional)
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Aplicações, resgates e, no tipo 'manual', o valor atualizado informado pela pessoa.
+CREATE TABLE IF NOT EXISTS inv_movimentos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  investimento_id INTEGER NOT NULL REFERENCES investimentos(id),
+  data TEXT NOT NULL,                       -- AAAA-MM-DD
+  tipo TEXT NOT NULL CHECK (tipo IN ('aplicacao', 'resgate', 'valor')),
+  valor_centavos INTEGER NOT NULL CHECK (valor_centavos >= 0),
+  quantidade REAL,                          -- tipo 'moeda': unidades da moeda compradas ou vendidas
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_invmov_inv ON inv_movimentos(investimento_id);
+
+-- Compras já feitas para uma meta de viagem (passagens, hotel, moeda comprada...).
+-- origem 'fundo': o dinheiro saiu do fundo e os saques ficam em movimentos (ids em JSON).
+-- origem 'fora': pago no cartão ou por outra conta, por pago_por; pode ser parcelado.
+CREATE TABLE IF NOT EXISTS compras (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  meta_id INTEGER NOT NULL,
+  item TEXT NOT NULL,                       -- passagens | hospedagem | seguro | passeios | moeda | outro
+  descricao TEXT NOT NULL,
+  data TEXT NOT NULL,                       -- AAAA-MM-DD, quando comprou
+  moeda TEXT NOT NULL DEFAULT 'BRL',        -- moeda do valor abaixo
+  valor REAL NOT NULL,                      -- quanto foi, na moeda acima (na compra de moeda: quanto recebeu)
+  valor_brl_centavos INTEGER NOT NULL,      -- quanto saiu em reais
+  origem TEXT NOT NULL DEFAULT 'fora' CHECK (origem IN ('fundo', 'fora')),
+  pago_por INTEGER,                         -- pessoa que pagou (origem 'fora')
+  parcelas INTEGER NOT NULL DEFAULT 1,
+  primeira_parcela TEXT,                    -- AAAA-MM
+  cancelar_ate TEXT,                        -- AAAA-MM-DD, cancelamento grátis até
+  movimentos TEXT,                          -- ids dos saques no fundo (JSON), origem 'fundo'
+  criado_por INTEGER,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_compras_meta ON compras(meta_id);
 
 -- Cotações em reais (quanto vale 1 unidade da moeda), uma por dia, para a média histórica.
 CREATE TABLE IF NOT EXISTS cotacoes (

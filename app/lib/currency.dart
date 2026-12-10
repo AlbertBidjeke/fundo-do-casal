@@ -6,7 +6,9 @@ class CurrencyInfo {
   final String code, name, country, countryCode;
   /// Moedas de valor baixo (peso chileno etc.) aparecem como "R$ 1 = 180 CLP".
   final bool small;
-  const CurrencyInfo(this.code, this.name, this.country, this.countryCode, {this.small = false});
+  /// País conhecido por inflação alta. Vale mesmo antes de o servidor ter 1 ano de cotações.
+  final bool highInflation;
+  const CurrencyInfo(this.code, this.name, this.country, this.countryCode, {this.small = false, this.highInflation = false});
 
   /// Bandeira em emoji a partir do código do país (CL -> 🇨🇱).
   String get flag => flagOf(countryCode);
@@ -16,16 +18,39 @@ class CurrencyInfo {
 const currencies = <CurrencyInfo>[
   CurrencyInfo('USD', 'Dólar americano', 'Estados Unidos', 'US'),
   CurrencyInfo('EUR', 'Euro', 'Europa', 'EU'),
-  CurrencyInfo('ARS', 'Peso argentino', 'Argentina', 'AR', small: true),
+  CurrencyInfo('ARS', 'Peso argentino', 'Argentina', 'AR', small: true, highInflation: true),
   CurrencyInfo('CLP', 'Peso chileno', 'Chile', 'CL', small: true),
   CurrencyInfo('UYU', 'Peso uruguaio', 'Uruguai', 'UY'),
   CurrencyInfo('PYG', 'Guarani', 'Paraguai', 'PY', small: true),
-  CurrencyInfo('BOB', 'Boliviano', 'Bolívia', 'BO'),
+  CurrencyInfo('BOB', 'Boliviano', 'Bolívia', 'BO', highInflation: true),
   CurrencyInfo('PEN', 'Sol peruano', 'Peru', 'PE'),
   CurrencyInfo('COP', 'Peso colombiano', 'Colômbia', 'CO', small: true),
 ];
 
 const brl = CurrencyInfo('BRL', 'Real', 'Brasil', 'BR');
+
+/// Quanto cada moeda ganhou/perdeu contra o dólar em 1 ano (vem do servidor; -0,4 = perdeu 40%).
+final Map<String, double> yearChangeVsUsd = {};
+
+/// Perdeu mais que isso contra o dólar em 1 ano: trata como moeda de inflação alta.
+const unstableDrop = -0.15;
+
+/// Moeda que perde valor rápido: preços sobem tanto que é melhor planejar a viagem em dólar.
+bool isUnstable(String code) {
+  if (code == 'BRL' || code == 'USD') return false;
+  return (currencyOf(code)?.highInflation ?? false) || (yearChangeVsUsd[code] ?? 0) <= unstableDrop;
+}
+
+/// Moeda em que o app planeja os custos de uma viagem a um país com esta moeda.
+String planCurrencyOf(String code) => isUnstable(code) ? 'USD' : code;
+
+/// Explica por que a moeda é instável ("perdeu 43% contra o dólar em 12 meses" ou "inflação alta").
+String unstableReason(String code) {
+  final c = yearChangeVsUsd[code];
+  final name = currencyOf(code)?.name.toLowerCase() ?? code;
+  if (c != null && c <= unstableDrop) return 'O $name perdeu ${(-c * 100).round()}% do valor contra o dólar em 12 meses';
+  return 'O $name perde valor rápido (inflação alta no país)';
+}
 
 CurrencyInfo? currencyOf(String code) => code == 'BRL' ? brl : currencies.where((c) => c.code == code).firstOrNull;
 
@@ -57,7 +82,9 @@ class Quote {
   final int days;
   final List<(String, double)> history;
   final String? quotedAt;
-  const Quote(this.code, this.value, this.change, this.avg90, this.avg365, this.min365, this.max365, this.days, this.history, this.quotedAt);
+  final double? yearVsUsd; // ganho/perda contra o dólar em 1 ano
+  const Quote(this.code, this.value, this.change, this.avg90, this.avg365, this.min365, this.max365, this.days, this.history, this.quotedAt,
+      [this.yearVsUsd]);
 
   CurrencyInfo get info => currencyOf(code)!;
 
@@ -78,6 +105,7 @@ class Quote {
       (j['dias'] as num?)?.toInt() ?? 0,
       [for (final e in (j['historico'] as List? ?? const [])) (e[0] as String, (e[1] as num).toDouble())],
       j['cotado_em'] as String?,
+      n(j['queda_ano']),
     );
   }
 }

@@ -1,5 +1,9 @@
 // Dados que vêm do servidor.
 
+import 'dart:convert';
+
+import 'budget.dart';
+
 enum MoveType { aporte, saque, pulo }
 
 class Person {
@@ -64,7 +68,16 @@ class Goal {
   final bool inflationAdjusted;
   /// Moeda do valor da meta (BRL, USD, CLP...).
   final String currency;
-  const Goal(this.id, this.owner, this.name, this.icon, this.targetCents, this.deadline, this.inflationAdjusted, this.createdAt, [this.currency = 'BRL']);
+  /// Orçamento da viagem que gerou o valor da meta (opcional).
+  final TripBudget? budget;
+  /// Data da ida da viagem (AAAA-MM-DD), opcional.
+  final String? tripDate;
+  /// Plano de compra de moeda aos poucos (opcional).
+  final CurrencyPlan? currencyPlan;
+  /// Quem criou a meta (null nas metas antigas).
+  final int? createdBy;
+  const Goal(this.id, this.owner, this.name, this.icon, this.targetCents, this.deadline, this.inflationAdjusted, this.createdAt,
+      [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy]);
 
   /// Valor da meta na moeda dela.
   double get target => targetCents / 100;
@@ -84,6 +97,153 @@ class Goal {
         j['corrigir_ipca'] == true,
         j['criado_em'] as String? ?? '',
         j['moeda'] as String? ?? 'BRL',
+        TripBudget.parse(j['orcamento']),
+        j['ida'] as String?,
+        CurrencyPlan.parse(j['plano_moeda']),
+        (j['criado_por'] as num?)?.toInt(),
+      );
+}
+
+/// Plano de compra de moeda: comprar [total] de [currency] aos poucos, de [from] a [to] (AAAA-MM), com lembrete no [day].
+class CurrencyPlan {
+  final String currency;
+  final double total;
+  final String from, to;
+  final int day;
+  const CurrencyPlan(this.currency, this.total, this.from, this.to, this.day);
+
+  Map<String, dynamic> toJson() => {'moeda': currency, 'total': total, 'de': from, 'ate': to, 'dia': day};
+
+  static CurrencyPlan? parse(Object? raw) {
+    if (raw == null) return null;
+    try {
+      final Object? j = raw is String ? (raw.isEmpty ? null : jsonDecode(raw)) : raw;
+      if (j is! Map) return null;
+      return CurrencyPlan('${j['moeda']}', (j['total'] as num).toDouble(), '${j['de']}', '${j['ate']}', (j['dia'] as num?)?.toInt() ?? 10);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Tarefa do checklist da viagem.
+class ChecklistItem {
+  final int id, goalId;
+  final String item;
+  final String? deadline; // AAAA-MM-DD
+  final String? doneAt; // quando foi marcada (UTC)
+  final int? doneBy, createdBy;
+  const ChecklistItem(this.id, this.goalId, this.item, this.deadline, this.doneAt, this.doneBy, this.createdBy);
+
+  bool get done => doneAt != null;
+
+  factory ChecklistItem.fromJson(Map<String, dynamic> j) => ChecklistItem(
+        j['id'] as int,
+        j['meta_id'] as int,
+        j['item'] as String,
+        j['prazo'] as String?,
+        j['feito_em'] as String?,
+        (j['feito_por'] as num?)?.toInt(),
+        (j['criado_por'] as num?)?.toInt(),
+      );
+}
+
+/// Investimento fora do Tesouro Reserva, de uma pessoa.
+/// kind: selic (Tesouro Selic), cdi (% do CDI: CDB, LCI, LCA), pre (taxa fixa ao ano), moeda (moeda guardada), manual (valor informado).
+class Investment {
+  final int id, personId;
+  final String name, kind;
+  final double? rate; // % do CDI ou % ao ano
+  final bool taxFree;
+  final String? currency, maturity;
+  final int? goalId;
+  final String createdAt;
+  const Investment(this.id, this.personId, this.name, this.kind, this.rate, this.taxFree, this.currency, this.maturity, this.goalId, this.createdAt);
+
+  /// Rende por uma taxa (Selic, CDI ou fixa): o app calcula o valor sozinho.
+  bool get computed => kind == 'selic' || kind == 'cdi' || kind == 'pre';
+
+  factory Investment.fromJson(Map<String, dynamic> j) => Investment(
+        j['id'] as int,
+        j['pessoa_id'] as int,
+        j['nome'] as String,
+        j['tipo'] as String,
+        (j['taxa'] as num?)?.toDouble(),
+        j['isento'] == true || j['isento'] == 1,
+        j['moeda'] as String?,
+        j['vencimento'] as String?,
+        (j['meta_id'] as num?)?.toInt(),
+        j['criado_em'] as String? ?? '',
+      );
+}
+
+/// Aplicação, resgate ou (tipo manual) valor atualizado de um investimento.
+class InvMove {
+  final int id, investmentId;
+  final String date, type; // aplicacao | resgate | valor
+  final int cents;
+  final double? quantity; // unidades da moeda (tipo moeda)
+  const InvMove(this.id, this.investmentId, this.date, this.type, this.cents, [this.quantity]);
+
+  double get amount => cents / 100;
+
+  factory InvMove.fromJson(Map<String, dynamic> j) => InvMove(
+        j['id'] as int,
+        j['investimento_id'] as int,
+        j['data'] as String,
+        j['tipo'] as String,
+        (j['valor_centavos'] as num).toInt(),
+        (j['quantidade'] as num?)?.toDouble(),
+      );
+}
+
+/// Compra já feita para uma meta de viagem.
+class Purchase {
+  final int id, goalId;
+  final String item; // passagens | hospedagem | seguro | passeios | moeda | outro
+  final String description, date, currency;
+  final double value; // na moeda [currency]
+  final int brlCents; // quanto saiu em reais
+  final bool fromFund; // saiu do fundo do casal (senão: cartão/outra conta)
+  final int? paidBy;
+  final int installments;
+  final String? firstInstallment; // AAAA-MM
+  final String? cancelUntil; // AAAA-MM-DD
+  final int? createdBy;
+  const Purchase({
+    required this.id,
+    required this.goalId,
+    required this.item,
+    required this.description,
+    required this.date,
+    required this.currency,
+    required this.value,
+    required this.brlCents,
+    required this.fromFund,
+    this.paidBy,
+    this.installments = 1,
+    this.firstInstallment,
+    this.cancelUntil,
+    this.createdBy,
+  });
+
+  double get brl => brlCents / 100;
+
+  factory Purchase.fromJson(Map<String, dynamic> j) => Purchase(
+        id: j['id'] as int,
+        goalId: j['meta_id'] as int,
+        item: j['item'] as String,
+        description: j['descricao'] as String,
+        date: j['data'] as String,
+        currency: j['moeda'] as String? ?? 'BRL',
+        value: (j['valor'] as num).toDouble(),
+        brlCents: (j['valor_brl_centavos'] as num).toInt(),
+        fromFund: j['origem'] == 'fundo',
+        paidBy: (j['pago_por'] as num?)?.toInt(),
+        installments: (j['parcelas'] as num?)?.toInt() ?? 1,
+        firstInstallment: j['primeira_parcela'] as String?,
+        cancelUntil: j['cancelar_ate'] as String?,
+        createdBy: (j['criado_por'] as num?)?.toInt(),
       );
 }
 
@@ -103,7 +263,18 @@ class AppData {
   final String today;
   /// Cotação atual em reais (USD -> 5,69).
   final Map<String, double> rates;
-  const AppData(this.me, this.people, this.movements, this.goals, this.selic, this.config, this.today, [this.rates = const {}]);
+  final List<Purchase> purchases;
+  final Map<String, double> yearVsUsd; // ganho/perda de cada moeda contra o dólar em 1 ano
+  final List<ChecklistItem> checklist;
+  final List<Investment> investments;
+  final List<InvMove> invMoves;
+  const AppData(this.me, this.people, this.movements, this.goals, this.selic, this.config, this.today,
+      [this.rates = const {},
+      this.purchases = const [],
+      this.yearVsUsd = const {},
+      this.checklist = const [],
+      this.investments = const [],
+      this.invMoves = const []]);
 
   /// A outra pessoa do casal (null enquanto ela ainda não entrou no app).
   Person? get partner => people.where((p) => p.id != me.id).firstOrNull;
@@ -118,5 +289,10 @@ class AppData {
         (j['config'] as Map).map((k, v) => MapEntry('$k', '$v')),
         j['hoje'] as String,
         ((j['cotacoes'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', (v as num).toDouble())),
+        [for (final c in (j['compras'] as List? ?? const [])) Purchase.fromJson(c as Map<String, dynamic>)],
+        ((j['quedas_ano'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', (v as num).toDouble())),
+        [for (final c in (j['checklist'] as List? ?? const [])) ChecklistItem.fromJson(c as Map<String, dynamic>)],
+        [for (final c in (j['investimentos'] as List? ?? const [])) Investment.fromJson(c as Map<String, dynamic>)],
+        [for (final c in (j['inv_movimentos'] as List? ?? const [])) InvMove.fromJson(c as Map<String, dynamic>)],
       );
 }

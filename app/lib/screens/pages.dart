@@ -3,11 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import '../format.dart';
 import '../help.dart';
 import '../model.dart';
+import '../since_last.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'aporte_sheet.dart';
 import 'goals.dart';
+import 'investments.dart';
+import 'summary_sheet.dart';
+import 'year_review.dart';
 
 /// Posição da pessoa no cadastro (define a cor dela).
 int personIndex(AppData d, int id) => d.people.indexWhere((p) => p.id == id).clamp(0, 99);
@@ -29,8 +33,10 @@ class PersonPage extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: s.refresh,
       child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
+        if (mine) SinceLastCard(s),
         HeroCard(now, gradient: Palette.hero(idx), title: mine ? 'MINHA CARTEIRA · TESOURO RESERVA' : 'CARTEIRA DE ${person.name.toUpperCase()}'),
         if (streak > 0) StreakChip(streak, ''),
+        OtherInvestmentsCard(s, person),
         SectionCard(title: 'Evolução patrimonial', child: EvolutionChart(p.monthly(personId: person.id), color: Palette.person(context, idx))),
         SectionCard(
           title: 'Registros',
@@ -92,6 +98,9 @@ class CouplePage extends StatelessWidget {
           ),
         ),
         if (streak > 0) StreakChip(streak, 'juntos'),
+        YearReviewTile(s),
+        SummaryTile(s),
+        WealthCard(s),
         if (fund.total > 0)
           SectionCard(
             title: 'Quanto é de cada um',
@@ -133,6 +142,7 @@ class CouplePage extends StatelessWidget {
           ),
         SectionCard(title: 'Evolução patrimonial do casal', child: EvolutionChart(p.monthly(), color: Theme.of(context).colorScheme.primary)),
         for (final g in goals) GoalCard(s, g),
+        MilestonesCard(s),
         SectionCard(
           title: 'Últimos registros',
           child: d.movements.isEmpty

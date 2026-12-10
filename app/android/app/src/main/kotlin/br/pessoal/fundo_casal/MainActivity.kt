@@ -34,6 +34,20 @@ class MainActivity : FlutterFragmentActivity() {
                             else -> askNotif(result) { Reminder.set(this, true, day) }
                         }
                     }
+                    // --- resumo do mês (dia 1) ---
+                    "setSummary" -> {
+                        val on = call.argument<Boolean>("on") == true
+                        when {
+                            !on -> { MonthlySummary.set(this, false); result.success(false) }
+                            notifGranted() || Reminder.asked(this) -> { MonthlySummary.set(this, true); result.success(notifGranted()) }
+                            else -> askNotif(result) { MonthlySummary.set(this, true) }
+                        }
+                    }
+                    "openedFromSummary" -> {
+                        val v = MonthlySummary.pendingOpen
+                        MonthlySummary.pendingOpen = false
+                        result.success(v)
+                    }
                     // --- aviso de moeda abaixo da média ---
                     "setCurrencyAlerts" -> {
                         val codes = call.argument<List<String>>("codes") ?: emptyList()
@@ -42,6 +56,12 @@ class MainActivity : FlutterFragmentActivity() {
                             codes.isEmpty() || notifGranted() || Reminder.asked(this) -> { CurrencyAlert.set(this, codes, api); result.success(notifGranted()) }
                             else -> askNotif(result) { CurrencyAlert.set(this, codes, api) }
                         }
+                    }
+                    // --- prazos de cancelamento grátis (compras da viagem) ---
+                    "setDeadlines" -> {
+                        val list = call.argument<List<Map<String, Any?>>>("lista") ?: emptyList()
+                        Deadlines.set(this, list)
+                        result.success(notifGranted())
                     }
                     "openedFromReminder" -> {
                         val v = Reminder.pendingOpen
@@ -80,6 +100,10 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun consumeIntent(i: Intent?) {
+        if (i?.getBooleanExtra(MonthlySummary.EXTRA_OPEN, false) == true) {
+            MonthlySummary.pendingOpen = true
+            i.removeExtra(MonthlySummary.EXTRA_OPEN)
+        }
         if (i?.getBooleanExtra(Reminder.EXTRA_OPEN, false) == true) {
             Reminder.pendingOpen = true
             i.removeExtra(Reminder.EXTRA_OPEN)

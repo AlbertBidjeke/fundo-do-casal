@@ -78,13 +78,17 @@ class _CurrenciesPageState extends State<CurrenciesPage> with WidgetsBindingObse
     final allowed = await Native.setCurrencyAlerts(next.toList());
     if (!mounted) return;
     final name = currencyOf(code)?.name ?? code;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(!allowed && next.contains(code)
-          ? 'Para receber o aviso, permita as notificações do Fundo do Casal nos ajustes do celular.'
-          : next.contains(code)
-          ? 'Combinado: aviso quando o $name ficar abaixo da média de 1 ano.'
-          : 'Aviso do $name desligado.'),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          !allowed && next.contains(code)
+              ? 'Para receber o aviso, permita as notificações do Fundo do Casal nos ajustes do celular.'
+              : next.contains(code)
+              ? 'Combinado: aviso quando o $name ficar abaixo da média de 1 ano.'
+              : 'Aviso do $name desligado.',
+        ),
+      ),
+    );
   }
 
   @override
@@ -97,32 +101,45 @@ class _CurrenciesPageState extends State<CurrenciesPage> with WidgetsBindingObse
             ? const CircularProgressIndicator()
             : Padding(
                 padding: const EdgeInsets.all(32),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(_error!, textAlign: TextAlign.center),
-                  const SizedBox(height: 16),
-                  FilledButton(onPressed: _load, child: const Text('Tentar de novo')),
-                ]),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 16),
+                    FilledButton(onPressed: _load, child: const Text('Tentar de novo')),
+                  ],
+                ),
               ),
       );
     }
-    final below = q.list.where((x) => x.belowAverage).toList();
+    // moedas que perdem valor rápido (inflação alta) ficam fora: abaixo da média é tendência, não oportunidade
+    for (final x in q.list) {
+      if (x.yearVsUsd != null) yearChangeVsUsd[x.code] = x.yearVsUsd!;
+    }
+    final below = q.list.where((x) => x.belowAverage && !isUnstable(x.code)).toList();
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
-        _OpportunityCard(below),
-        for (final x in q.list) _QuoteCard(x, watched: _watch.contains(x.code), onBell: () => _toggle(x.code)),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-          child: Text(
-            'Atualizado às ${DateFormat.Hm('pt_BR').format(q.updatedAt)} · renova a cada minuto · fonte: AwesomeAPI. '
-            'É a cotação comercial; na Wise ou no cartão o valor final sai um pouco maior por causa da taxa e do IOF.',
-            textAlign: TextAlign.center,
-            style: t.bodySmall?.copyWith(color: Palette.muted(context)),
+      child: ListView(
+        padding: const EdgeInsets.only(top: 4, bottom: 104),
+        children: [
+          _OpportunityCard(below),
+          for (final x in q.list) _QuoteCard(x, watched: _watch.contains(x.code), onBell: () => _toggle(x.code)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+            child: Text(
+              'Atualizado às ${DateFormat.Hm('pt_BR').format(q.updatedAt)} · renova a cada minuto · fonte: AwesomeAPI. '
+              'É a cotação comercial; na Wise ou no cartão o valor final sai um pouco maior por causa da taxa e do IOF.',
+              textAlign: TextAlign.center,
+              style: t.bodySmall?.copyWith(color: Palette.muted(context)),
+            ),
           ),
-        ),
-        if (_error != null)
-          Padding(padding: const EdgeInsets.all(16), child: Text('Sem conexão agora: mostrando a última cotação.', textAlign: TextAlign.center, style: t.bodySmall)),
-      ]),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text('Sem conexão agora: mostrando a última cotação.', textAlign: TextAlign.center, style: t.bodySmall),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -143,29 +160,43 @@ class _OpportunityCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(28),
           gradient: const LinearGradient(colors: [Color(0xFF1C3354), Color(0xFF2F6B8F)], begin: Alignment.topLeft, end: Alignment.bottomRight),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(child: Text('BOM MOMENTO PARA COMPRAR?', style: t.labelLarge?.copyWith(color: soft, letterSpacing: 0.3))),
-            HelpButton(Topic.cotacoes, color: soft),
-          ]),
-          const SizedBox(height: 4),
-          if (below.isEmpty)
-            Text('Nenhuma moeda está abaixo da média do último ano agora.', style: t.titleMedium?.copyWith(color: Colors.white))
-          else ...[
-            Text(
-              below.length == 1 ? '1 moeda abaixo da média de 1 ano' : '${below.length} moedas abaixo da média de 1 ano',
-              style: t.titleLarge?.copyWith(color: Colors.white),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text('BOM MOMENTO PARA COMPRAR?', style: t.labelLarge?.copyWith(color: soft, letterSpacing: 0.3)),
+                ),
+                HelpButton(Topic.cotacoes, color: soft),
+              ],
             ),
-            const SizedBox(height: 12),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final x in below)
-                Pill('${x.info.flag}  ${x.code}  ${(x.vsAvg! * 100).toStringAsFixed(1).replaceAll('.', ',')}%',
-                    color: Colors.white, background: Colors.white.withValues(alpha: 0.16)),
-            ]),
+            const SizedBox(height: 4),
+            if (below.isEmpty)
+              Text('Nenhuma moeda está abaixo da média do último ano agora.', style: t.titleMedium?.copyWith(color: Colors.white))
+            else ...[
+              Text(
+                below.length == 1 ? '1 moeda abaixo da média de 1 ano' : '${below.length} moedas abaixo da média de 1 ano',
+                style: t.titleLarge?.copyWith(color: Colors.white),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final x in below)
+                    Pill(
+                      '${x.info.flag}  ${x.code}  ${(x.vsAvg! * 100).toStringAsFixed(1).replaceAll('.', ',')}%',
+                      color: Colors.white,
+                      background: Colors.white.withValues(alpha: 0.16),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 10),
+            Text('Toque no sino de uma moeda para receber um aviso quando ela ficar abaixo da média.', style: t.bodySmall?.copyWith(color: soft)),
           ],
-          const SizedBox(height: 10),
-          Text('Toque no sino de uma moeda para receber um aviso quando ela ficar abaixo da média.', style: t.bodySmall?.copyWith(color: soft)),
-        ]),
+        ),
       ),
     );
   }
@@ -185,61 +216,91 @@ class _QuoteCard extends StatelessWidget {
     final good = Palette.gain(context);
     final up = q.change >= 0;
     // valor principal: "US$ 1 = R$ 5,69" ou, nas moedas pequenas, "R$ 1 = 180,05 CLP"
-    final main = info.small ? 'R\$ 1 = ${NumberFormat.decimalPatternDigits(locale: 'pt_BR', decimalDigits: 2).format(1 / q.value)} ${q.code}' : '1 ${q.code} = R\$ ${rateText(q.value)}';
+    final main = info.small
+        ? 'R\$ 1 = ${NumberFormat.decimalPatternDigits(locale: 'pt_BR', decimalDigits: 2).format(1 / q.value)} ${q.code}'
+        : '1 ${q.code} = R\$ ${rateText(q.value)}';
     final secondary = info.small ? '1 ${q.code} = R\$ ${rateText(q.value)}' : 'R\$ 100 = ${inCurrency(100 / q.value, q.code)}';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
       child: Card(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Text(info.flag, style: const TextStyle(fontSize: 30)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(info.name, style: t.titleMedium),
-                  Text('${info.country} · ${q.code}', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
-                ]),
-              ),
-              IconButton(
-                tooltip: watched ? 'Desligar aviso' : 'Avisar quando ficar abaixo da média',
-                onPressed: onBell,
-                icon: Icon(watched ? Icons.notifications_active : Icons.notifications_none, color: watched ? Palette.gold(context) : null),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(main, style: numStyle(t.titleLarge))),
-                    Text(secondary, style: numStyle(t.bodySmall, weight: FontWeight.w400, color: Palette.muted(context))),
-                  ]),
-                ),
-                Pill('${up ? '+' : ''}${q.change.toStringAsFixed(2).replaceAll('.', ',')}% hoje',
-                    icon: up ? Icons.arrow_upward : Icons.arrow_downward, color: Palette.muted(context)),
-              ]),
-            ),
-            if (q.history.length >= 5) ...[
-              const SizedBox(height: 12),
-              Padding(padding: const EdgeInsets.only(right: 8), child: _Spark(q)),
-            ],
-            const SizedBox(height: 12),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: vs == null
-                  ? const SizedBox.shrink()
-                  : InfoBox(
-                      vs < 0 ? Icons.thumb_up_alt_outlined : Icons.schedule,
-                      vs < 0
-                          ? '${_pctAbs(vs)} abaixo da média de 1 ano (R\$ ${rateText(q.avg365!)}). Bom momento para comprar.'
-                          : '${_pctAbs(vs)} acima da média de 1 ano (R\$ ${rateText(q.avg365!)}). Vale esperar, se der.',
-                      color: vs < 0 ? good : Palette.muted(context),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(info.flag, style: const TextStyle(fontSize: 30)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(info.name, style: t.titleMedium),
+                        Text('${info.country} · ${q.code}', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
+                      ],
                     ),
-            ),
-          ]),
+                  ),
+                  IconButton(
+                    tooltip: watched ? 'Desligar aviso' : 'Avisar quando ficar abaixo da média',
+                    onPressed: onBell,
+                    icon: Icon(watched ? Icons.notifications_active : Icons.notifications_none, color: watched ? Palette.gold(context) : null),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(main, style: numStyle(t.titleLarge)),
+                          ),
+                          Text(
+                            secondary,
+                            style: numStyle(t.bodySmall, weight: FontWeight.w400, color: Palette.muted(context)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Pill(
+                      '${up ? '+' : ''}${q.change.toStringAsFixed(2).replaceAll('.', ',')}% hoje',
+                      icon: up ? Icons.arrow_upward : Icons.arrow_downward,
+                      color: Palette.muted(context),
+                    ),
+                  ],
+                ),
+              ),
+              if (q.history.length >= 5) ...[const SizedBox(height: 12), Padding(padding: const EdgeInsets.only(right: 8), child: _Spark(q))],
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: vs == null
+                    ? const SizedBox.shrink()
+                    : isUnstable(info.code)
+                    ? InfoBox(
+                        Icons.info_outline,
+                        '${_pctAbs(vs)} ${vs < 0 ? 'abaixo' : 'acima'} da média de 1 ano. ${unstableReason(info.code)}, '
+                        'então o app planeja as viagens para lá em dólar e não conta esta moeda como oportunidade.',
+                        color: Palette.muted(context),
+                      )
+                    : InfoBox(
+                        vs < 0 ? Icons.thumb_up_alt_outlined : Icons.schedule,
+                        vs < 0
+                            ? '${_pctAbs(vs)} abaixo da média de 1 ano (R\$ ${rateText(q.avg365!)}). Bom momento para comprar.'
+                            : '${_pctAbs(vs)} acima da média de 1 ano (R\$ ${rateText(q.avg365!)}). Vale esperar, se der.',
+                        color: vs < 0 ? good : Palette.muted(context),
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -260,43 +321,50 @@ class _Spark extends StatelessWidget {
     final pad = (hi - lo) * 0.15 + hi * 0.001;
     final color = q.belowAverage ? Palette.gain(context) : Theme.of(context).colorScheme.primary;
     final label = Theme.of(context).textTheme.labelSmall?.copyWith(color: Palette.muted(context));
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SizedBox(
-        height: 64,
-        child: LineChart(LineChartData(
-          minY: lo - pad,
-          maxY: hi + pad,
-          gridData: const FlGridData(show: false),
-          borderData: FlBorderData(show: false),
-          titlesData: const FlTitlesData(show: false),
-          lineTouchData: const LineTouchData(enabled: false),
-          extraLinesData: q.avg365 == null
-              ? null
-              : ExtraLinesData(horizontalLines: [
-                  HorizontalLine(y: q.avg365!, color: Palette.muted(context).withValues(alpha: 0.7), strokeWidth: 1, dashArray: const [4, 4]),
-                ]),
-          lineBarsData: [
-            LineChartBarData(
-              spots: [for (var i = 0; i < h.length; i++) FlSpot(i.toDouble(), h[i].$2)],
-              isCurved: true,
-              preventCurveOverShooting: true,
-              color: color,
-              barWidth: 2,
-              dotData: FlDotData(checkToShowDot: (s, _) => s.x == h.length - 1),
-              belowBarData: BarAreaData(
-                show: true,
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [color.withValues(alpha: 0.22), color.withValues(alpha: 0.0)],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: 64,
+          child: LineChart(
+            LineChartData(
+              minY: lo - pad,
+              maxY: hi + pad,
+              gridData: const FlGridData(show: false),
+              borderData: FlBorderData(show: false),
+              titlesData: const FlTitlesData(show: false),
+              lineTouchData: const LineTouchData(enabled: false),
+              extraLinesData: q.avg365 == null
+                  ? null
+                  : ExtraLinesData(
+                      horizontalLines: [
+                        HorizontalLine(y: q.avg365!, color: Palette.muted(context).withValues(alpha: 0.7), strokeWidth: 1, dashArray: const [4, 4]),
+                      ],
+                    ),
+              lineBarsData: [
+                LineChartBarData(
+                  spots: [for (var i = 0; i < h.length; i++) FlSpot(i.toDouble(), h[i].$2)],
+                  isCurved: true,
+                  preventCurveOverShooting: true,
+                  color: color,
+                  barWidth: 2,
+                  dotData: FlDotData(checkToShowDot: (s, _) => s.x == h.length - 1),
+                  belowBarData: BarAreaData(
+                    show: true,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [color.withValues(alpha: 0.22), color.withValues(alpha: 0.0)],
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        )),
-      ),
-      const SizedBox(height: 4),
-      Text('Últimos 90 dias · tracejado = média de 1 ano', style: label),
-    ]);
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text('Últimos 90 dias · tracejado = média de 1 ano', style: label),
+      ],
+    );
   }
 }

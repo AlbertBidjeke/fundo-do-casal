@@ -3,7 +3,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
-enum Topic { tesouroReserva, fatia, valeHojeVsLiquido, imposto, rendeu, estimado, meta, simulador, sequencia, cotacoes }
+enum Topic { tesouroReserva, fatia, valeHojeVsLiquido, imposto, rendeu, estimado, meta, simulador, sequencia, cotacoes, outrosInvestimentos, planoCambio }
 
 const helpRevisado = '09/12/2026';
 
@@ -61,6 +61,20 @@ const _texts = <Topic, (String, String)>{
     'O app compara a cotação de agora com a média dos últimos 12 meses. Abaixo da média quer dizer que a moeda está '
         'mais barata que o normal do último ano: um bom momento para comprar aos poucos. Não é garantia de que não vai '
         'cair mais. A cotação mostrada é a comercial; na Wise ou no cartão sai um pouco mais cara por causa da taxa e do IOF.'
+  ),
+  Topic.outrosInvestimentos: (
+    'Outros investimentos',
+    'Para ver tudo somado, além do Tesouro Reserva. Tesouro Selic, CDB/LCI/LCA (% do CDI) e prefixados são calculados pelo app '
+        'com a Selic oficial: o CDI fica cerca de 0,1 ponto ao ano abaixo da Selic, e o prefixado aparece pelo valor na curva, sem a '
+        'oscilação de mercado. Moeda guardada vale a quantidade × a cotação de hoje. Ações, fundos, previdência e Tesouro IPCA+ entram '
+        'como "Outro": o app não busca esses preços, então você atualiza o valor de vez em quando. Cada investimento fica no nome de quem '
+        'cadastrou; os dois veem, só o dono altera. Um investimento pode contar para uma meta.'
+  ),
+  Topic.planoCambio: (
+    'Plano de câmbio',
+    'Em vez de trocar tudo de uma vez, vocês compram um pouco por mês. Assim o preço médio fica perto da média do período e ninguém '
+        'precisa acertar o melhor dia. O app divide o que falta pelos meses que restam e o celular lembra no dia escolhido. Cada compra '
+        'registrada como "Moeda comprada" na viagem conta para o plano.'
   ),
 };
 

@@ -13,6 +13,8 @@ import 'screens/goals.dart';
 import 'screens/login.dart';
 import 'screens/pages.dart';
 import 'screens/settings.dart';
+import 'screens/summary_sheet.dart';
+import 'milestones.dart';
 import 'state.dart';
 import 'theme.dart';
 import 'update.dart';
@@ -186,7 +188,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> _boot() async {
     await s.refresh();
+    await s.checkSinceLast();
     await _checkReminder();
+    await _checkMilestones();
     _checkUpdate();
   }
 
@@ -195,6 +199,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (await Native.openedFromReminder() && mounted) {
       await showAporteSheet(context, s, fromReminder: true);
     }
+    if (await Native.openedFromSummary() && mounted) {
+      await showMonthSummary(context, s);
+    }
+  }
+
+  /// Comemora os marcos alcançados desde a última vez que o app abriu.
+  Future<void> _checkMilestones() async {
+    if (s.data == null) return;
+    final news = await newMilestones(s);
+    if (news.isNotEmpty && mounted) await showCelebration(context, news);
   }
 
   Future<void> _checkUpdate() async {

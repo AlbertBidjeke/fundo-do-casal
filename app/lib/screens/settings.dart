@@ -6,6 +6,9 @@ import '../native.dart';
 import '../state.dart';
 import '../update.dart';
 import '../widgets.dart';
+import '../year_review.dart';
+import 'import_page.dart';
+import 'year_review.dart';
 
 class SettingsPage extends StatefulWidget {
   final AppState s;
@@ -21,13 +24,17 @@ class _SettingsPageState extends State<SettingsPage> {
   late bool _on = me.reminderOn;
   late final _quick = [for (var i = 0; i < 3; i++) TextEditingController(text: i < me.quickCents.length ? (me.quickCents[i] / 100).toStringAsFixed(0) : '')];
   bool _discreetDefault = false;
+  bool _summary = true;
   bool _busy = false;
   String _checking = '';
 
   @override
   void initState() {
     super.initState();
-    SharedPreferences.getInstance().then((p) => setState(() => _discreetDefault = p.getBool('discreto_padrao') ?? false));
+    SharedPreferences.getInstance().then((p) => setState(() {
+          _discreetDefault = p.getBool('discreto_padrao') ?? false;
+          _summary = p.getBool(summaryPrefKey) ?? true;
+        }));
     Updater.loadInfo().then((_) => setState(() {}));
   }
 
@@ -97,6 +104,50 @@ class _SettingsPageState extends State<SettingsPage> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Salvando…' : 'Salvar')),
+        ),
+        SectionCard(
+          title: 'Resumo do mês',
+          child: Column(children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Avisar no dia 1, às 9h30'),
+              subtitle: const Text('Quanto rendeu, quem aportou e as metas. A notificação não mostra valores.'),
+              value: _summary,
+              onChanged: (v) async {
+                (await SharedPreferences.getInstance()).setBool(summaryPrefKey, v);
+                setState(() => _summary = v);
+                await Native.setSummary(on: v);
+              },
+            ),
+            // cada ano aparece a partir de 15 de dezembro
+            if (widget.s.data != null && reviewYears(widget.s.data!).isNotEmpty)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('Retrospectiva do ano'),
+                subtitle: const Text('Quanto guardaram, quanto rendeu, metas e marcos, ano a ano'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openYearReview(context, widget.s),
+              ),
+          ]),
+        ),
+        SectionCard(
+          title: 'Importar extratos',
+          child: Column(children: [
+            for (final (kind, icon, title, sub) in [
+              (ImportKind.bank, Icons.account_balance_outlined, 'Banco', 'OFX, CSV ou Excel: aplicações e resgates do Tesouro'),
+              (ImportKind.b3, Icons.show_chart, 'B3', 'Área do Investidor > Movimentação, em Excel'),
+              (ImportKind.wise, Icons.currency_exchange, 'Wise', 'CSV: câmbios para a moeda da viagem'),
+            ])
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(icon),
+                title: Text(title),
+                subtitle: Text(sub),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openImport(context, widget.s, kind),
+              ),
+          ]),
         ),
         SectionCard(
           title: 'Privacidade',

@@ -27,6 +27,25 @@ class Native {
     return await _ch.invokeMethod<bool>('setCurrencyAlerts', {'codes': codes, 'api': apiBase}) ?? false;
   }
 
+  /// Resumo do mês: notificação no dia 1, às 9h30 (sem valores na tela bloqueada).
+  static Future<bool> setSummary({required bool on}) async {
+    if (!available) return false;
+    return await _ch.invokeMethod<bool>('setSummary', {'on': on}) ?? false;
+  }
+
+  /// Prazos da viagem: cancelamento grátis e tarefas do checklist (3 dias antes) e o dia de comprar moeda do plano.
+  /// Só o tipo e a descrição, sem valores.
+  static Future<void> setDeadlines(List<Map<String, Object?>> list) async {
+    if (!available) return;
+    await _ch.invokeMethod<bool>('setDeadlines', {'lista': list});
+  }
+
+  /// O app foi aberto pela notificação do resumo? (consome o aviso)
+  static Future<bool> openedFromSummary() async {
+    if (!available) return false;
+    return await _ch.invokeMethod<bool>('openedFromSummary') ?? false;
+  }
+
   static Future<Map<String, dynamic>> appInfo() async {
     if (!available) return {'version': 'web', 'abi': ''};
     return (await _ch.invokeMapMethod<String, dynamic>('appInfo')) ?? {};

@@ -94,6 +94,8 @@ class Api {
     required String deadline,
     required bool couple,
     String currency = 'BRL',
+    Map<String, dynamic>? budget,
+    String? tripDate,
   }) =>
       _send(id == null ? 'POST' : 'PUT', id == null ? '/metas' : '/metas/$id', {
         'nome': name,
@@ -102,7 +104,40 @@ class Api {
         'prazo': deadline,
         'dono': couple ? 'casal' : 'eu',
         'moeda': currency,
+        'orcamento': budget,
+        'ida': tripDate,
       });
+
+  /// Compra da viagem (nova ou editada). [body] já no formato do servidor.
+  Future<void> savePurchase(int? id, Map<String, dynamic> body) => _send(id == null ? 'POST' : 'PUT', id == null ? '/compras' : '/compras/$id', body);
+  Future<void> deletePurchase(int id) => _send('DELETE', '/compras/$id');
+
+  /// Extrato do banco ou da B3: novos aportes/saques e registros a confirmar (só data, tipo e valor).
+  Future<void> importStatement(String source, List<Map<String, Object?>> fresh, List<Map<String, Object?>> confirm) =>
+      _send('POST', '/importar', {'fonte': source, 'novos': fresh, 'confirmar': confirm});
+
+  /// Plano de compra de moeda da meta (null apaga o plano).
+  Future<void> saveCurrencyPlan(int goalId, CurrencyPlan? plan) => _send('PUT', '/metas/$goalId/plano', {'plano': plan?.toJson()});
+
+  /// Checklist da viagem: novos itens (um ou vários), marcar/desmarcar, editar e apagar.
+  Future<void> addChecklist(int goalId, List<(String, String?)> items) => _send('POST', '/checklist', {
+        'meta_id': goalId,
+        'itens': [for (final (item, deadline) in items) {'item': item, 'prazo': deadline}],
+      });
+  Future<void> updateChecklist(int id, {String? item, String? deadline, bool clearDeadline = false, bool? done}) => _send('PUT', '/checklist/$id', {
+        'item': ?item,
+        if (deadline != null || clearDeadline) 'prazo': deadline,
+        'feito': ?done,
+      });
+  Future<void> deleteChecklist(int id) => _send('DELETE', '/checklist/$id');
+
+  /// Outros investimentos (novo ou editado) e os registros de cada um. [body] já no formato do servidor.
+  Future<void> saveInvestment(int? id, Map<String, dynamic> body) =>
+      _send(id == null ? 'POST' : 'PUT', id == null ? '/investimentos' : '/investimentos/$id', body);
+  Future<void> deleteInvestment(int id) => _send('DELETE', '/investimentos/$id');
+  Future<void> saveInvMove({required int investmentId, int? id, required Map<String, dynamic> body}) =>
+      _send(id == null ? 'POST' : 'PUT', id == null ? '/investimentos/$investmentId/movimentos' : '/inv-movimentos/$id', body);
+  Future<void> deleteInvMove(int id) => _send('DELETE', '/inv-movimentos/$id');
 
   /// Cotações com médias e os últimos 90 dias (rota pública do servidor).
   Future<Quotes> quotes() async => Quotes.fromJson(await _send('GET', '/cotacoes') as Map<String, dynamic>);

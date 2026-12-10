@@ -97,10 +97,14 @@ class Snapshot {
   final double invested; // aportes - saques (R$)
   final double gross; // quanto vale hoje (R$)
   final double tax; // IR + IOF estimados se sacar tudo (R$)
-  const Snapshot(this.date, this.invested, this.gross, this.tax);
+  final double contributed; // soma de todos os aportes, sem descontar saques (R$)
+  const Snapshot(this.date, this.invested, this.gross, this.tax, [double? contributed]) : contributed = contributed ?? invested;
   double get net => gross - tax;
   double get earnings => gross - invested;
-  double get earningsPct => invested <= 0 ? 0 : earnings / invested;
+
+  /// Rendimento sobre tudo o que já foi aportado. Sobre "aportes − saques" a conta distorce depois de um saque grande
+  /// (ex.: pagar o hotel com o fundo deixa pouco "colocado" e o rendimento pareceria de 77%).
+  double get earningsPct => contributed <= 0 ? 0 : earnings / contributed;
   static const zero = Snapshot('', 0, 0, 0);
 }
 
@@ -156,10 +160,11 @@ class Portfolio {
   }
 
   Snapshot snapshot(String date, {int? personId}) {
-    var invested = 0.0;
+    var invested = 0.0, contributed = 0.0;
     for (final m in movements) {
       if (m.date.compareTo(date) > 0) break;
       if (personId != null && m.personId != personId) continue;
+      if (m.type == MoveType.aporte) contributed += m.amount;
       if (m.type == MoveType.aporte) invested += m.amount;
       if (m.type == MoveType.saque) invested -= m.amount;
     }
@@ -175,7 +180,7 @@ class Portfolio {
       gross += value;
       tax += iof + ir;
     }
-    return Snapshot(date, math.max(0.0, invested), gross, tax);
+    return Snapshot(date, math.max(0.0, invested), gross, tax, contributed);
   }
 
   Snapshot now({int? personId}) => snapshot(today, personId: personId);
@@ -254,7 +259,8 @@ class Portfolio {
   }
 
   /// Meses seguidos com aporte, contando do mês atual (ou do anterior, se este ainda não teve).
-  int streak({int? personId, bool both = false, List<int> people = const []}) {
+  /// [asOf]: conta como se hoje fosse essa data (para o resumo de meses passados).
+  int streak({int? personId, bool both = false, List<int> people = const [], String? asOf}) {
     bool monthHas(int y, int m, int pid) => movements.any((x) =>
         x.personId == pid && x.type == MoveType.aporte && parseIso(x.date).year == y && parseIso(x.date).month == m);
     bool ok(int y, int m) {
@@ -262,7 +268,7 @@ class Portfolio {
       return monthHas(y, m, personId!);
     }
 
-    final t = parseIso(today);
+    final t = parseIso(asOf ?? today);
     var y = t.year, m = t.month;
     if (!ok(y, m)) {
       m--;
