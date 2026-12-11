@@ -47,6 +47,9 @@ class Movement {
   double get amount => cents / 100;
   bool get confirmed => status == 'confirmado';
 
+  /// Aporte programado que o app registrou sozinho e ainda espera a pessoa conferir no banco.
+  bool get pending => origin == 'programado';
+
   factory Movement.fromJson(Map<String, dynamic> j) => Movement(
         id: j['id'] as int,
         personId: j['pessoa_id'] as int,
@@ -247,6 +250,79 @@ class Purchase {
       );
 }
 
+/// Desafio do mês do casal ("um mês sem delivery"). status: ativo | feito | nao_deu.
+class Challenge {
+  final int id;
+  final String month, title, status;
+  final int? estimateCents, savedCents, aporteId, createdBy;
+  final String? doneAt;
+  const Challenge(this.id, this.month, this.title, this.status, this.estimateCents, this.savedCents, this.aporteId, this.createdBy, this.doneAt);
+
+  bool get active => status == 'ativo';
+  bool get done => status == 'feito';
+
+  factory Challenge.fromJson(Map<String, dynamic> j) => Challenge(
+        j['id'] as int,
+        j['mes'] as String,
+        j['titulo'] as String,
+        j['status'] as String? ?? 'ativo',
+        (j['estimativa_centavos'] as num?)?.toInt(),
+        (j['economia_centavos'] as num?)?.toInt(),
+        (j['aporte_id'] as num?)?.toInt(),
+        (j['criado_por'] as num?)?.toInt(),
+        j['concluido_em'] as String?,
+      );
+}
+
+/// Aporte programado no banco: no dia, o servidor registra sozinho, "a confirmar".
+class Programado {
+  final int personId, cents, day;
+  final String since; // AAAA-MM-DD
+  final String? lastMonth; // AAAA-MM do último mês já registrado
+  const Programado(this.personId, this.cents, this.day, this.since, this.lastMonth);
+
+  factory Programado.fromJson(Map<String, dynamic> j) => Programado(
+        (j['pessoa_id'] as num).toInt(),
+        (j['valor_centavos'] as num).toInt(),
+        (j['dia'] as num).toInt(),
+        j['desde'] as String? ?? '',
+        j['ultimo_mes'] as String?,
+      );
+}
+
+/// Casa riscada da cartela: o aporte que a riscou, quem e quando.
+class CardMark {
+  final int movementId, personId;
+  final String at;
+  const CardMark(this.movementId, this.personId, this.at);
+}
+
+/// Cartela da viagem: casas com valores que somam um extra. Cada aporte extra risca uma casa do mesmo valor.
+class SavingsCard {
+  final int id;
+  final int? goalId, createdBy;
+  final List<int> cells; // valor de cada casa, em centavos
+  final Map<int, CardMark> marks; // posição da casa -> risco
+  final String createdAt;
+  const SavingsCard(this.id, this.goalId, this.createdBy, this.cells, this.marks, this.createdAt);
+
+  int get totalCents => cells.fold(0, (a, b) => a + b);
+  int get markedCents => marks.keys.where((k) => k < cells.length).fold(0, (a, k) => a + cells[k]);
+  bool get complete => cells.isNotEmpty && marks.keys.where((k) => k < cells.length).length >= cells.length;
+
+  factory SavingsCard.fromJson(Map<String, dynamic> j) => SavingsCard(
+        j['id'] as int,
+        (j['meta_id'] as num?)?.toInt(),
+        (j['criado_por'] as num?)?.toInt(),
+        [for (final v in (j['valores'] as List? ?? const [])) (v as num).toInt()],
+        {
+          for (final c in (j['casas'] as List? ?? const []))
+            ((c as Map)['casa'] as num).toInt(): CardMark((c['movimento_id'] as num).toInt(), (c['pessoa_id'] as num).toInt(), '${c['marcado_em'] ?? ''}'),
+        },
+        j['criado_em'] as String? ?? '',
+      );
+}
+
 class SelicDay {
   final String date;
   final double rate; // % ao dia
@@ -270,6 +346,15 @@ class AppData {
   final List<InvMove> invMoves;
   /// IPCA do IBGE: variação % de cada mês (AAAA-MM -> 0,33), desde 2026.
   final Map<String, double> ipca;
+  /// Metas com foto de capa: id da meta -> versão (quando a foto mudou).
+  final Map<int, String> photos;
+  final List<Challenge> challenges;
+  /// Quando o servidor buscou as cotações de [rates].
+  final DateTime? ratesAt;
+  /// Aportes programados no banco (um por pessoa, no máximo).
+  final List<Programado> programados;
+  /// Cartelas da viagem (a mais nova é a que aparece).
+  final List<SavingsCard> cards;
   const AppData(this.me, this.people, this.movements, this.goals, this.selic, this.config, this.today,
       [this.rates = const {},
       this.purchases = const [],
@@ -277,11 +362,19 @@ class AppData {
       this.checklist = const [],
       this.investments = const [],
       this.invMoves = const [],
-      this.ipca = const {}]);
+      this.ipca = const {},
+      this.photos = const {},
+      this.challenges = const [],
+      this.ratesAt,
+      this.programados = const [],
+      this.cards = const []]);
 
   /// A outra pessoa do casal (null enquanto ela ainda não entrou no app).
   Person? get partner => people.where((p) => p.id != me.id).firstOrNull;
   Person person(int id) => people.firstWhere((p) => p.id == id, orElse: () => me);
+
+  /// O aporte programado de uma pessoa (null se ela não usa).
+  Programado? programadoOf(int personId) => programados.where((p) => p.personId == personId).firstOrNull;
 
   factory AppData.fromJson(Map<String, dynamic> j) => AppData(
         Person.fromJson(j['eu'] as Map<String, dynamic>),
@@ -298,5 +391,10 @@ class AppData {
         [for (final c in (j['investimentos'] as List? ?? const [])) Investment.fromJson(c as Map<String, dynamic>)],
         [for (final c in (j['inv_movimentos'] as List? ?? const [])) InvMove.fromJson(c as Map<String, dynamic>)],
         {for (final e in (j['ipca'] as List? ?? const [])) '${(e as List)[0]}': (e[1] as num).toDouble()},
+        {for (final e in ((j['fotos'] as Map?) ?? const {}).entries) int.parse('${e.key}'): '${e.value}'},
+        [for (final c in (j['desafios'] as List? ?? const [])) Challenge.fromJson(c as Map<String, dynamic>)],
+        j['cotacoes_em'] == null ? null : DateTime.fromMillisecondsSinceEpoch((j['cotacoes_em'] as num).toInt()),
+        [for (final c in (j['programados'] as List? ?? const [])) Programado.fromJson(c as Map<String, dynamic>)],
+        [for (final c in (j['cartelas'] as List? ?? const [])) SavingsCard.fromJson(c as Map<String, dynamic>)],
       );
 }

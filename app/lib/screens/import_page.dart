@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -25,12 +27,25 @@ const _howTo = {
 void openImport(BuildContext context, AppState s, ImportKind kind, {int? goalId}) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ImportPage(s, kind, goalId: goalId)));
 
+/// Arquivo que outro app (o do banco, a Wise, os arquivos do celular) compartilhou com o Fundo do Casal:
+/// descobre que extrato é e abre a importação já com ele.
+void openSharedImport(BuildContext context, AppState s, String name, Uint8List bytes) {
+  final kind = switch (guessStatement(bytes, name)) {
+    'wise' => ImportKind.wise,
+    'b3' => ImportKind.b3,
+    _ => ImportKind.bank,
+  };
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ImportPage(s, kind, file: (name, bytes))));
+}
+
 /// Escolher o arquivo, ver o que foi encontrado, marcar e importar. O arquivo é lido só no celular.
 class ImportPage extends StatefulWidget {
   final AppState s;
   final ImportKind kind;
   final int? goalId;
-  const ImportPage(this.s, this.kind, {this.goalId, super.key});
+  /// Arquivo que já chegou compartilhado (nome e conteúdo).
+  final (String, Uint8List)? file;
+  const ImportPage(this.s, this.kind, {this.goalId, this.file, super.key});
   @override
   State<ImportPage> createState() => _ImportPageState();
 }
@@ -65,6 +80,17 @@ class _ImportPageState extends State<ImportPage> {
     return m.confirmed && m.date == r.date && m.cents == r.cents ? _Status.done : _Status.confirms;
   }
 
+  @override
+  void initState() {
+    super.initState();
+    final f = widget.file;
+    if (f != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load(f.$1, f.$2);
+      });
+    }
+  }
+
   Future<void> _pick() async {
     setState(() => _error = null);
     final PlatformFile? f;
@@ -75,11 +101,25 @@ class _ImportPageState extends State<ImportPage> {
       return;
     }
     if (f == null) return;
-    setState(() => _busy = true);
+    final Uint8List bytes;
     try {
-      final bytes = await f.readAsBytes();
+      bytes = await f.readAsBytes();
+    } catch (_) {
+      setState(() => _error = 'Não consegui ler este arquivo.');
+      return;
+    }
+    await _load(f.name, bytes);
+  }
+
+  /// Lê o extrato (escolhido ou compartilhado) e marca o que parece novo.
+  Future<void> _load(String name, Uint8List bytes) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
       if (widget.kind == ImportKind.wise) {
-        final rows = parseWise(bytes, f.name);
+        final rows = parseWise(bytes, name);
         final goal = d.goals.where((g) => g.id == _goalId).firstOrNull;
         setState(() {
           _fx = rows;
@@ -89,7 +129,7 @@ class _ImportPageState extends State<ImportPage> {
             ..addAll([for (var i = 0; i < rows.length; i++) if (!_fxDone.contains(i)) i]);
         });
       } else {
-        final r = widget.kind == ImportKind.bank ? parseBank(bytes, f.name) : parseB3(bytes, f.name);
+        final r = widget.kind == ImportKind.bank ? parseBank(bytes, name) : parseB3(bytes, name);
         final mine = d.movements.where((m) => m.personId == d.me.id).toList();
         setState(() {
           _fund = r;
@@ -103,7 +143,7 @@ class _ImportPageState extends State<ImportPage> {
           _showAll = false;
         });
       }
-      setState(() => _file = f!.name);
+      setState(() => _file = name);
     } on ImportError catch (e) {
       setState(() => _error = e.message);
     } catch (_) {

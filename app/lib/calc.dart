@@ -98,7 +98,8 @@ class Snapshot {
   final double gross; // quanto vale hoje (R$)
   final double tax; // IR + IOF estimados se sacar tudo (R$)
   final double contributed; // soma de todos os aportes, sem descontar saques (R$)
-  const Snapshot(this.date, this.invested, this.gross, this.tax, [double? contributed]) : contributed = contributed ?? invested;
+  final double unrealized; // rendimento do dinheiro que ainda está no fundo: a base do imposto estimado (R$)
+  const Snapshot(this.date, this.invested, this.gross, this.tax, [double? contributed, this.unrealized = 0]) : contributed = contributed ?? invested;
   double get net => gross - tax;
   double get earnings => gross - invested;
 
@@ -168,7 +169,7 @@ class Portfolio {
       if (m.type == MoveType.aporte) invested += m.amount;
       if (m.type == MoveType.saque) invested -= m.amount;
     }
-    var gross = 0.0, tax = 0.0;
+    var gross = 0.0, tax = 0.0, open = 0.0;
     for (final l in _lotsAt(date, personId: personId)) {
       if (l.remaining <= 0) continue;
       final base = l.principal * l.remaining;
@@ -179,8 +180,9 @@ class Portfolio {
       final ir = (earn - iof) * irRate(days);
       gross += value;
       tax += iof + ir;
+      open += earn;
     }
-    return Snapshot(date, math.max(0.0, invested), gross, tax, contributed);
+    return Snapshot(date, math.max(0.0, invested), gross, tax, contributed, open);
   }
 
   Snapshot now({int? personId}) => snapshot(today, personId: personId);

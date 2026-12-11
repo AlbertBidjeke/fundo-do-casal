@@ -1,3 +1,10 @@
-# APK gerado (vai para o GitHub Releases, n?o para o c?digo)
+# APK gerado (vai para o GitHub Releases, não para o código)
 /FundoDoCasal.apk
 *.apk
+
+# Extratos, planilhas e comprovantes: o repositório é público, então nunca sobem
+*.csv
+*.xlsx
+*.xls
+*.ofx
+*.pdf

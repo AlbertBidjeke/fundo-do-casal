@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
@@ -6,17 +8,22 @@ import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config.dart';
+import 'country_tips.dart';
 import 'currency.dart';
+import 'destination.dart';
 import 'format.dart';
 import 'native.dart';
 import 'plan.dart';
 import 'screens/aporte_sheet.dart';
+import 'screens/converter.dart';
 import 'screens/currencies.dart';
 import 'screens/goals.dart';
+import 'screens/import_page.dart';
 import 'screens/login.dart';
 import 'screens/pages.dart';
 import 'screens/settings.dart';
 import 'screens/summary_sheet.dart';
+import 'screens/tips.dart';
 import 'screens/trip_page.dart';
 import 'milestones.dart';
 import 'model.dart';
@@ -28,7 +35,9 @@ import 'update.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('pt_BR');
-  discreet.value = (await SharedPreferences.getInstance()).getBool('discreto_padrao') ?? false;
+  final prefs = await SharedPreferences.getInstance();
+  discreet.value = prefs.getBool('discreto_padrao') ?? false;
+  destinationMode.value = DestinationMode.values.asNameMap()[prefs.getString(destinationPrefKey)] ?? DestinationMode.auto;
   runApp(const FundoApp());
 }
 
@@ -37,16 +46,20 @@ class FundoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Fundo do Casal',
-      debugShowCheckedModeBanner: false,
-      // Tudo em português, inclusive o calendário e os botões padrão (Cancelar, OK...)
-      locale: const Locale('pt', 'BR'),
-      supportedLocales: const [Locale('pt', 'BR')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: buildTheme(Brightness.light),
-      darkTheme: buildTheme(Brightness.dark),
-      home: const Root(),
+    // perto da viagem o app veste as cores da bandeira do destino
+    return ValueListenableBuilder<Destination?>(
+      valueListenable: destination,
+      builder: (context, dest, _) => MaterialApp(
+        title: 'Fundo do Casal',
+        debugShowCheckedModeBanner: false,
+        // Tudo em português, inclusive o calendário e os botões padrão (Cancelar, OK...)
+        locale: const Locale('pt', 'BR'),
+        supportedLocales: const [Locale('pt', 'BR')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: buildTheme(Brightness.light, seed: dest?.colors.seed),
+        darkTheme: buildTheme(Brightness.dark, seed: dest?.colors.seed),
+        home: const Root(),
+      ),
     );
   }
 }
@@ -169,6 +182,8 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   int _tab = 0;
   bool _fabWide = true; // "Registrar" com texto; vira só "+" enquanto a pessoa rola a tela para baixo
+  String? _shortcut; // atalho do ícone que chegou antes dos dados (aporte e moeda precisam deles)
+  late final Future<OfflineCopy?> _offline = OfflineCopy.load(); // destino guardado, para as dicas sem internet
   AppState get s => widget.s;
 
   @override
@@ -177,6 +192,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     s.addListener(_changed);
     discreet.addListener(_changed);
+    destination.addListener(_changed);
     _boot();
   }
 
@@ -185,6 +201,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     s.removeListener(_changed);
     discreet.removeListener(_changed);
+    destination.removeListener(_changed);
     super.dispose();
   }
 
@@ -203,14 +220,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> _boot() async {
-    await s.refresh();
+    final loading = s.refresh();
+    await _converterShortcut(); // não espera os dados: abre na hora, mesmo sem internet
+    await loading;
     await s.checkSinceLast();
     await _checkReminder();
     await _checkMilestones();
     _checkUpdate();
   }
 
+  /// Atalho "Conversor" do ícone: abre na hora, sem esperar os dados nem a internet.
+  /// Os outros atalhos ficam guardados para quando os dados chegarem.
+  Future<void> _converterShortcut() async {
+    _shortcut ??= await Native.openedFromShortcut();
+    if (_shortcut == 'conversor' && mounted) {
+      _shortcut = null;
+      unawaited(showConverter(context, s));
+    }
+  }
+
   Future<void> _checkReminder() async {
+    await _converterShortcut();
     if (s.data == null) return;
     if (await Native.openedFromReminder() && mounted) {
       await showAporteSheet(context, s, fromReminder: true);
@@ -218,10 +248,31 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (await Native.openedFromSummary() && mounted) {
       await showMonthSummary(context, s);
     }
-    final shortcut = await Native.openedFromShortcut();
+    final shortcut = _shortcut;
+    _shortcut = null;
     if (!mounted) return;
     if (shortcut == 'aporte') await showAporteSheet(context, s);
     if (shortcut == 'moeda') await _buyCurrency();
+    // extrato compartilhado pelo app do banco (ou aberto pelos arquivos do celular)
+    try {
+      final shared = await Native.openedWithFile();
+      if (shared != null && mounted) openSharedImport(context, s, shared.$1, shared.$2);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Não consegui abrir o arquivo compartilhado. Tente por Ajustes > Importar extratos.')),
+        );
+      }
+    }
+  }
+
+  /// Linha acima do título: o nome do app, ou a contagem para a viagem quando o app está com as cores do destino.
+  String _caption() {
+    final dest = destination.value;
+    if (dest == null) return 'Fundo do Casal';
+    final n = dest.daysLeft;
+    final when = n > 1 ? 'Faltam $n dias' : n == 1 ? 'É amanhã!' : n == 0 ? 'É hoje! Boa viagem' : 'Boa viagem!';
+    return '${flagOf(dest.country)}  $when · ${countryOf(dest.country)?.shortCountry ?? ''}';
   }
 
   /// Atalho "Registrar compra de moeda": abre a compra na viagem (pergunta qual, se houver mais de uma).
@@ -288,6 +339,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     Text(s.error!, textAlign: TextAlign.center),
                     const SizedBox(height: 16),
                     FilledButton(onPressed: s.refresh, child: const Text('Tentar de novo')),
+                    const SizedBox(height: 24),
+                    // sem internet (na viagem, por exemplo): o que funciona com a cópia guardada no celular
+                    OutlinedButton.icon(
+                      onPressed: () => showConverter(context, s),
+                      icon: const Icon(Icons.currency_exchange),
+                      label: const Text('Conversor de moedas'),
+                    ),
+                    FutureBuilder<OfflineCopy?>(
+                      future: _offline,
+                      builder: (context, snap) => switch (snap.data?.country) {
+                        final c? when countryTips.containsKey(c) => Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: OutlinedButton.icon(
+                              onPressed: () => openTips(context, c),
+                              icon: Text(flagOf(c)),
+                              label: Text(tipsTitle(c)),
+                            ),
+                          ),
+                        _ => const SizedBox.shrink(),
+                      },
+                    ),
                   ]),
                 ),
         ),
@@ -314,7 +386,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       appBar: AppBar(
         toolbarHeight: 68,
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Fundo do Casal', style: Theme.of(context).textTheme.labelMedium?.copyWith(color: muted, letterSpacing: 0.4)),
+          Text(_caption(), style: Theme.of(context).textTheme.labelMedium?.copyWith(color: muted, letterSpacing: 0.4)),
           Text(titles[tab], style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 22)),
         ]),
         actions: [
@@ -329,7 +401,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(s))),
           ),
         ],
-        bottom: s.loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+        bottom: s.loading
+            ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2))
+            : switch (destination.value) {
+                // clima de viagem: as faixas da bandeira do destino embaixo do título
+                final dest? => PreferredSize(
+                    preferredSize: const Size.fromHeight(4),
+                    child: Row(children: [for (final c in dest.colors.stripes) Expanded(child: Container(height: 4, color: c))]),
+                  ),
+                null => null,
+              },
       ),
       body: Column(children: [
         if (s.error != null)
@@ -355,7 +436,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       ]),
       floatingActionButton: pages[tab].$1 == 'Moedas'
-          ? null
+          ? FloatingActionButton.extended(
+              tooltip: 'Converter um valor para reais',
+              isExtended: _fabWide,
+              onPressed: () => showConverter(context, s),
+              icon: const Icon(Icons.currency_exchange),
+              label: const Text('Conversor'),
+            )
           : FloatingActionButton.extended(
               tooltip: 'Registrar aporte ou saque',
               isExtended: _fabWide,

@@ -1,11 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../calc.dart';
+import '../equivalent.dart';
 import '../format.dart';
 import '../milestones.dart';
 import '../model.dart';
 import '../state.dart';
 import '../theme.dart';
+import '../undo.dart';
+import '../api.dart';
+import 'cartela_card.dart';
+import 'couple_cards.dart';
 import '../widgets.dart';
 import 'summary_sheet.dart';
 
@@ -21,6 +26,7 @@ Future<void> showAporteSheet(BuildContext context, AppState s, {bool fromReminde
   if (!context.mounted) return;
   final news = await newMilestones(s);
   if (news.isNotEmpty && context.mounted) await showCelebration(context, news);
+  if (context.mounted) await celebrateCardIfDone(context, s); // o aporte pode ter riscado a última casa da cartela
 }
 
 class _AporteSheet extends StatefulWidget {
@@ -44,7 +50,20 @@ class _AporteSheetState extends State<_AporteSheet> {
       _busy = true;
       _error = null;
     });
-    final err = await widget.s.run((api) => api.addMovement(type: type, date: _date, cents: cents, origin: origin));
+    // aporte extra do valor de uma casa livre da cartela: risca a casa junto
+    final target = type == MoveType.aporte ? cellForAporte(widget.s.data!, cents, origin: origin) : null;
+    var marked = false;
+    final err = await widget.s.run((api) async {
+      final id = await api.addMovement(type: type, date: _date, cents: cents, origin: origin);
+      if (id != null && target != null) {
+        try {
+          await api.markCell(target.card.id, target.cell, movementId: id);
+          marked = true;
+        } on ApiError catch (_) {
+          // a casa pode ter acabado de ser riscada no outro celular: o aporte fica registrado do mesmo jeito
+        }
+      }
+    });
     if (!mounted) return;
     if (err != null) {
       setState(() {
@@ -53,32 +72,30 @@ class _AporteSheetState extends State<_AporteSheet> {
       });
       return;
     }
+    final messenger = ScaffoldMessenger.of(context);
     Navigator.pop(context);
     final msg = switch (type) {
-      MoveType.aporte => 'Aporte de ${cents.toCentsText()} registrado',
+      MoveType.aporte => 'Aporte de ${cents.toCentsText()} registrado${marked ? ' e casa riscada na cartela' : ''}',
       MoveType.saque => 'Saque de ${cents.toCentsText()} registrado',
       MoveType.pulo => 'Tudo bem. Mês registrado sem aporte.',
     };
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    // o aporte em pedaços da próxima viagem: "Isso paga 2 refeições para os dois no Chile"
+    final eq = type == MoveType.aporte ? tripEquivalent(widget.s, cents / 100) : null;
+    messenger.showSnackBar(SnackBar(
+      content: eq == null ? Text(msg) : Text('$msg\nIsso paga $eq.'),
+      duration: Duration(seconds: eq == null ? 4 : 6),
+    ));
   }
 
+  /// O mesmo pedido do combinado do mês: a soma do que as metas do casal pedem, dividida entre os dois.
   String? _suggestion() {
     final d = widget.s.data!;
-    final goals = d.goals.where((g) => g.isCouple).toList();
-    if (goals.isEmpty) return null;
-    final g = goals.first;
-    final p = goalProgress(
-      current: widget.s.goalCurrent(g),
-      target: widget.s.goalTargetBrl(g),
-      deadline: g.deadline,
-      createdOn: g.createdOn,
-      valueAtCreation: widget.s.goalValueAt(g, g.createdOn),
-      today: d.today,
-      monthlyRate: widget.s.monthlyRate,
-    );
-    if (p.status == GoalStatus.concluida || p.monthlyNeeded <= 0) return null;
-    final each = p.monthlyNeeded / (d.people.length < 2 ? 1 : 2);
-    return 'Para a meta "${g.name}" ficar no ritmo: ${money(each, always: true)} por pessoa.';
+    final ask = monthlyAsk(widget.s);
+    if (ask == null) return null;
+    final each = money(ask.$1 / (d.people.isEmpty ? 1 : d.people.length), always: true); // a mesma conta do combinado
+    return ask.$2.length == 1
+        ? 'Para a meta "${ask.$2.first.name}" ficar no ritmo: $each por pessoa.'
+        : 'Para as metas do casal ficarem no ritmo: $each por pessoa.';
   }
 
   @override
@@ -223,6 +240,33 @@ class _MovementEditorState extends State<_MovementEditor> {
     }
   }
 
+  /// Apaga e mostra "Desfazer" por alguns segundos.
+  Future<void> _delete() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final messenger = ScaffoldMessenger.of(context);
+    final m = widget.m;
+    int? undo;
+    final err = await widget.s.run((api) async => undo = await api.deleteMovement(m.id));
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _busy = false;
+        _error = err;
+      });
+      return;
+    }
+    Navigator.pop(context);
+    final what = switch (m.type) {
+      MoveType.aporte => 'Aporte de ${m.cents.toCentsText()} apagado',
+      MoveType.saque => 'Saque de ${m.cents.toCentsText()} apagado',
+      MoveType.pulo => 'Registro apagado',
+    };
+    showUndo(messenger, widget.s, what, undo);
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = widget.s.data!;
@@ -292,7 +336,7 @@ class _MovementEditorState extends State<_MovementEditor> {
                         ],
                       ),
                     );
-                    if (ok == true) _do(() => widget.s.run((api) => api.deleteMovement(widget.m.id)));
+                    if (ok == true) _delete();
                   },
             child: const Text('Apagar registro'),
           ),

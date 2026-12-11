@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../currency.dart';
+import '../destination.dart';
 import '../format.dart';
 import '../model.dart';
 import '../help.dart';
@@ -59,6 +60,7 @@ class _CurrenciesPageState extends State<CurrenciesPage> with WidgetsBindingObse
     if (!quiet) setState(() => _loading = true);
     try {
       final q = await widget.s.api.quotes();
+      unawaited(saveOfflineRates({for (final x in q.list) x.code: x.value}, q.updatedAt)); // para o conversor sem internet
       if (mounted) {
         setState(() {
           _q = q;

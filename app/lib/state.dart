@@ -1,11 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'business_days.dart';
 import 'calc.dart';
 import 'currency.dart';
+import 'destination.dart';
+import 'fund_split.dart';
 import 'investments.dart';
 import 'model.dart';
 import 'native.dart';
@@ -49,11 +54,14 @@ class AppState extends ChangeNotifier {
       data = d;
       selic = SelicIndex(d.selic);
       portfolio = Portfolio(d.movements, selic!, d.today);
+      _splits.clear();
       investments = Investments(d.investments, d.invMoves, d.selic, selic!, d.today, rate);
       yearChangeVsUsd
         ..clear()
         ..addAll(d.yearVsUsd);
-      await Native.setReminder(on: d.me.reminderOn, day: d.me.reminderDay, doneMonth: lastDoneMonth(d));
+      unawaited(saveOfflineCopy(d)); // conversor e dicas do país sem internet
+      updateDestination(d); // cores do destino perto da viagem
+      await Native.setReminder(on: d.me.reminderOn, day: d.me.reminderDay, doneMonth: lastDoneMonth(d), dates: reminderDates(d.today, d.me.reminderDay));
       await Native.setSummary(on: (await SharedPreferences.getInstance()).getBool(summaryPrefKey) ?? true);
       await Native.setDeadlines(nativeDeadlines(d));
     } on ApiError catch (e) {
@@ -77,6 +85,7 @@ class AppState extends ChangeNotifier {
     await Native.setDeadlines(const []);
     data = null;
     portfolio = null;
+    _splits.clear();
     investments = null;
     sinceLast = null;
     loggedOut = true;
@@ -97,9 +106,83 @@ class AppState extends ChangeNotifier {
 
   double get monthlyRate => selic?.expectedMonthlyRate() ?? 0.0;
 
-  /// Valor que já conta para uma meta: o que está no fundo + o que já foi comprado para ela
+  /// Valor que já conta para uma meta: a parte dela no fundo + o que já foi comprado para ela
   /// + os outros investimentos marcados para ela.
-  double goalCurrent(Goal g) => (portfolio?.now(personId: g.personId).gross ?? 0) + purchasedBrl(g) + investedFor(g);
+  double goalCurrent(Goal g) => goalFund(g) + purchasedBrl(g) + investedFor(g);
+
+  /// Como o fundo se divide entre as metas (escolha do casal; padrão: por ordem de prazo).
+  SplitConfig get splitConfig => SplitConfig.parse(data?.config['divisao_metas']);
+
+  final Map<String, FundSplit> _splits = {};
+
+  /// Metas na divisão do fundo em [date], com o que cada uma ainda precisa vir do fundo
+  /// (o alvo menos o que já foi comprado e os outros investimentos dela). Em datas passadas, metas criadas depois ficam de fora.
+  List<SplitGoal> splitGoals(String date) {
+    final d = data;
+    if (d == null) return const [];
+    final today = date.compareTo(d.today) >= 0;
+    final until = today ? null : date;
+    return [
+      for (final g in d.goals)
+        if (today || g.createdOn.isEmpty || g.createdOn.compareTo(date) <= 0)
+          SplitGoal(g.id, g.personId, g.deadline, math.max(0.0, goalTargetBrl(g) - purchasedBrl(g, until: until) - investedFor(g, until: until))),
+    ];
+  }
+
+  /// Dinheiro de cada pessoa no fundo em [date].
+  Map<int, double> fundPools(String date) => {
+    for (final p in data?.people ?? const <Person>[]) p.id: portfolio?.snapshot(date, personId: p.id).gross ?? 0,
+  };
+
+  /// Divisão do fundo entre as metas em [date] (hoje, se omitido).
+  FundSplit splitAt([String? date]) {
+    final at = date ?? data?.today ?? '';
+    return _splits[at] ??= splitFund(splitGoals(at), fundPools(at), splitConfig);
+  }
+
+  /// Parte do fundo que conta para a meta (hoje, ou em [at]).
+  double goalFund(Goal g, {String? at}) => splitAt(at).of(g.id);
+
+  /// Em quantos meses cada meta chega, com cada pessoa aportando [monthly] por mês (id → valor) e o [extra] de agora.
+  Map<int, int?> forecastGoals(Map<int, double> monthly, {Map<int, double> extra = const {}}) {
+    final d = data;
+    if (d == null) return const {};
+    return forecastSplit(splitGoals(d.today), fundPools(d.today), monthly, monthlyRate, splitConfig, extra: extra);
+  }
+
+  /// Quanto o fundo do casal (ou o dinheiro da dona da meta, se ela for de uma pessoa) precisa ter para a parte da meta
+  /// ficar completa, mantendo a divisão escolhida. null se a meta não recebe nada do fundo (0% na divisão por porcentagem).
+  double? fundLevelFor(Goal g) {
+    final d = data;
+    if (d == null) return null;
+    final goals = splitGoals(d.today);
+    final mine = goals.where((x) => x.id == g.id).firstOrNull;
+    if (mine == null || mine.need <= 0) return null;
+    final pools = fundPools(d.today), cfg = splitConfig;
+    final owner = g.personId;
+    final now = owner == null ? pools.values.fold(0.0, (a, b) => a + b) : (pools[owner] ?? 0);
+    Map<int, double> at(double v) {
+      if (owner != null) return {...pools, owner: v};
+      if (now <= 0) return {for (final k in pools.keys) k: v / math.max(1, pools.length)};
+      return pools.map((k, x) => MapEntry(k, x * v / now));
+    }
+    bool full(double v) => splitFund(goals, at(v), cfg).of(g.id) >= mine.need - 0.01;
+    var hi = math.max(now, mine.need) * 2 + 1;
+    while (!full(hi)) {
+      hi *= 2;
+      if (hi > 1e10) return null;
+    }
+    var lo = 0.0;
+    for (var k = 0; k < 60; k++) {
+      final mid = (lo + hi) / 2;
+      if (full(mid)) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    return hi;
+  }
 
   /// Outros investimentos marcados para a meta, pelo valor de hoje (ou de [until]).
   double investedFor(Goal g, {String? until}) {
@@ -178,6 +261,6 @@ class AppState extends ChangeNotifier {
     final r = rate(viewOf(g)) ?? 1;
     return r <= 0 ? brl : brl / r;
   }
-  double goalValueAt(Goal g, String date) =>
-      (portfolio?.snapshot(date, personId: g.personId).gross ?? 0) + purchasedBrl(g, until: date) + investedFor(g, until: date);
+  /// Valor que contava para a meta em [date]: a parte dela no fundo naquele dia + compras + outros investimentos.
+  double goalValueAt(Goal g, String date) => goalFund(g, at: date) + purchasedBrl(g, until: date) + investedFor(g, until: date);
 }

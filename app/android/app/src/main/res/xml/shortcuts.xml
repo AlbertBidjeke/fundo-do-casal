@@ -27,4 +27,17 @@
             <extra android:name="atalho" android:value="moeda" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="conversor"
+        android:enabled="true"
+        android:icon="@drawable/ic_atalho_conversor"
+        android:shortcutShortLabel="@string/atalho_conversor_curto"
+        android:shortcutLongLabel="@string/atalho_conversor">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="br.pessoal.fundo_casal"
+            android:targetClass="br.pessoal.fundo_casal.MainActivity">
+            <extra android:name="atalho" android:value="conversor" />
+        </intent>
+    </shortcut>
 </shortcuts>

@@ -336,7 +336,9 @@ class MovementTile extends StatelessWidget {
                         style: numStyle(t.bodySmall, weight: FontWeight.w400, color: Palette.muted(context)),
                       ),
                       if (m.type != MoveType.pulo)
-                        Text(m.confirmed ? ' · confirmado' : ' · estimado', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
+                        m.pending
+                            ? Text(' · a confirmar', style: t.bodySmall?.copyWith(color: Palette.warn(context), fontWeight: FontWeight.w600))
+                            : Text(m.confirmed ? ' · confirmado' : ' · estimado', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
                     ],
                   ),
                 ],

@@ -21,16 +21,24 @@ $ErrorActionPreference = 'Continue'
 try {
     npx wrangler d1 execute fundo-do-casal --remote --file=schema.sql 2>$null | Out-Null
     if ($LASTEXITCODE) { throw 'Não consegui atualizar o banco do servidor.' }
-    # migrações: cada uma roda só se ainda faltar (bancos antigos)
-    $colunas = npx wrangler d1 execute fundo-do-casal --remote --json --command "SELECT name FROM pragma_table_info('metas')" 2>$null | Out-String
-    if ($LASTEXITCODE) { throw 'Não consegui ler o banco do servidor.' }
-    foreach ($mig in @(@('moeda', '002_moeda_metas.sql'), @('orcamento', '003_orcamento_metas.sql'), @('ida', '004_ida_metas.sql'), @('plano_moeda', '005_plano_moeda.sql'))) {
-        if ($colunas -notmatch ('"' + $mig[0] + '"')) {
-            npx wrangler d1 execute fundo-do-casal --remote --file=migracoes/$($mig[1]) 2>$null | Out-Null
-            if ($LASTEXITCODE) { throw "Não consegui migrar o banco do servidor ($($mig[1]))." }
+    # migrações: cada uma roda só se a coluna ainda faltar (bancos antigos)
+    $migracoes = @(
+        @('metas', 'moeda', '002_moeda_metas.sql'), @('metas', 'orcamento', '003_orcamento_metas.sql'),
+        @('metas', 'ida', '004_ida_metas.sql'), @('metas', 'plano_moeda', '005_plano_moeda.sql'),
+        @('selic', 'estimada', '006_selic_estimada.sql'))
+    $colunas = @{}
+    foreach ($mig in $migracoes) {
+        if (-not $colunas.ContainsKey($mig[0])) {
+            $colunas[$mig[0]] = npx wrangler d1 execute fundo-do-casal --remote --json --command "SELECT name FROM pragma_table_info('$($mig[0])')" 2>$null | Out-String
+            if ($LASTEXITCODE) { throw 'Não consegui ler o banco do servidor.' }
+        }
+        if ($colunas[$mig[0]] -notmatch ('"' + $mig[1] + '"')) {
+            npx wrangler d1 execute fundo-do-casal --remote --file=migracoes/$($mig[2]) 2>$null | Out-Null
+            if ($LASTEXITCODE) { throw "Não consegui migrar o banco do servidor ($($mig[2]))." }
         }
     }
-    # histórico da Selic desde janeiro de 2026 (retrospectiva e outros investimentos): só baixa o que faltar. Se falhar, publica assim mesmo.
+    # Selic desde janeiro de 2026, conferida com o Banco Central: grava o que faltar e troca os dias que o servidor estimou
+    # pelos números reais (o Banco Central recusa a Cloudflare). Se falhar, publica assim mesmo.
     try { & (Join-Path $api 'selic_historico.ps1') -Remoto } catch { Write-Warning "O histórico da Selic ficou para depois: $_" }
     # inflação (IPCA do IBGE): o servidor também busca sozinho; aqui garante os meses caso o IBGE recuse a Cloudflare
     try { & (Join-Path $api 'ipca_historico.ps1') -Remoto } catch { Write-Warning "O IPCA ficou para depois: $_" }
@@ -69,7 +77,9 @@ Copy-Item (Join-Path $out 'FundoDoCasal-arm64.apk') (Join-Path $PSScriptRoot 'Fu
 $ErrorActionPreference = 'Continue'
 Push-Location $PSScriptRoot
 try {
-    git add -A
+    # só o que é do projeto: o repositório é público, então extratos, planilhas e outros arquivos soltos na pasta nunca entram
+    git add -A -- app api publicar.ps1 convite.ps1 .gitignore COMO-CONFIGURAR.md
+    if ($LASTEXITCODE) { throw 'Não consegui preparar o código para o GitHub.' }
     git commit -m "Versão ${Versao}: $Novidades" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" | Out-Null
     git push
     gh release create "v$Versao" (Join-Path $out 'FundoDoCasal-arm64.apk') (Join-Path $out 'FundoDoCasal-armv7.apk') `

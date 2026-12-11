@@ -446,6 +446,32 @@ List<FxRow> parseWise(Uint8List bytes, String name) {
   return out.values.toList()..sort((x, y) => x.date.compareTo(y.date));
 }
 
+/// Que extrato é este (arquivo compartilhado com o app)? A Wise e a B3 têm colunas próprias;
+/// o resto vai como extrato do banco, que mostra a explicação certa se não for. Devolve wise, b3 ou banco.
+String guessStatement(Uint8List bytes, String name) {
+  final head = _text(bytes.length > 400 ? bytes.sublist(0, 400) : bytes).toUpperCase();
+  if (_ext(name) == 'ofx' || head.contains('<OFX>') || head.contains('OFXHEADER')) return 'banco';
+  final List<List<Object?>> t;
+  try {
+    t = _table(bytes, name);
+  } catch (_) {
+    return 'banco';
+  }
+  bool has(Map<String, List<String>> cols) => _findHeader(t, cols, cols.keys.toList()) != null;
+  if (has(const {'de': ['exchange from', 'cambio de'], 'para': ['exchange to', 'cambio para']}) ||
+      has(const {'de': ['source currency'], 'para': ['target currency']})) {
+    return 'wise';
+  }
+  if (has(const {
+    'data': ['data', 'data do movimento', 'data movimentacao'],
+    'mov': ['movimentacao', 'tipo de movimentacao'],
+    'produto': ['produto'],
+  })) {
+    return 'b3';
+  }
+  return 'banco';
+}
+
 /* ------------------------------------------------------------------ o que já está registrado */
 
 int _days(String a, String b) => DateTime.parse(b).difference(DateTime.parse(a)).inDays.abs();

@@ -76,6 +76,16 @@ const _prepOf = {
   'pelo': 'por', 'pela': 'por', 'pelos': 'por', 'o': '', 'a': '', 'os': '',
 };
 
+/// País com preposição e artigo: [prep] 'em' -> "no Chile", "na Argentina"; 'de' -> "do Chile", "dos Estados Unidos".
+String countryWith(String prep, String countryCode) {
+  final c = countryOf(countryCode);
+  if (c == null) return '';
+  return '${_withArticle[prep]![_articles[countryCode] ?? 'o']!} ${c.country}';
+}
+
+/// "no Chile", "na Argentina", "nos Estados Unidos", "na Europa".
+String inCountry(String countryCode) => countryWith('em', countryCode);
+
 RegExp _countryIn(String country) => RegExp(
   '(?<!\\p{L})(?:(${_prepOf.keys.join('|')})\\s+)?${RegExp.escape(country)}(?!\\p{L})',
   caseSensitive: false,
@@ -112,6 +122,34 @@ String goalNameForCountry(String name, CurrencyInfo to) {
   final shown = ceil ? cents.ceilToDouble() : (currencyOf(to)?.small ?? false) ? exact.roundToDouble() : cents;
   return (exact, shown);
 }
+
+/// Notas de dinheiro em circulação mais comuns (atalhos do conversor e dicas do país).
+const banknotes = <String, List<int>>{
+  'USD': [1, 5, 10, 20, 50, 100],
+  'EUR': [5, 10, 20, 50, 100, 200],
+  'ARS': [1000, 2000, 10000, 20000],
+  'CLP': [1000, 2000, 5000, 10000, 20000],
+  'UYU': [20, 50, 100, 200, 500, 1000, 2000],
+  'PYG': [2000, 5000, 10000, 20000, 50000, 100000],
+  'BOB': [10, 20, 50, 100, 200],
+  'PEN': [10, 20, 50, 100, 200],
+  'COP': [2000, 5000, 10000, 20000, 50000, 100000],
+};
+
+/// Número digitado à mão: "15.000" e "15000" são quinze mil; "15,50" e "1.5" têm centavos.
+double? parseTyped(String s) {
+  var t = s.replaceAll(RegExp(r'[^0-9,.]'), '');
+  if (t.isEmpty) return null;
+  if (t.contains(',')) {
+    t = t.replaceAll('.', '').replaceAll(',', '.');
+  } else if (RegExp(r'^\d{1,3}(\.\d{3})+$').hasMatch(t)) {
+    t = t.replaceAll('.', '');
+  }
+  return double.tryParse(t);
+}
+
+/// Número no padrão brasileiro, sem símbolo: 15.000 / 97,40.
+String numberBr(double v, int decimals) => NumberFormat.decimalPatternDigits(locale: 'pt_BR', decimalDigits: decimals).format(v);
 
 String flagOf(String countryCode) =>
     String.fromCharCodes(countryCode.toUpperCase().codeUnits.map((c) => 0x1F1E6 + c - 0x41));

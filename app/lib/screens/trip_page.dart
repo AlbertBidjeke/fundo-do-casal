@@ -3,15 +3,22 @@ import 'package:material_ui/material_ui.dart';
 
 import '../calc.dart';
 import '../currency.dart';
+import '../destination.dart';
 import '../format.dart';
 import '../model.dart';
+import '../photos.dart';
+import '../pieces.dart';
 import '../plan.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../trip.dart';
+import '../undo.dart';
 import '../widgets.dart';
+import 'converter.dart';
 import 'goals.dart';
 import 'import_page.dart';
+import 'tips.dart';
+import 'trip_pieces.dart';
 import 'trip_plan.dart';
 
 const _itemIcons = <String, IconData>{
@@ -68,13 +75,16 @@ class _TripPageState extends State<TripPage> {
     String inGoal(double v) => discreet.value ? '${trip.view} ••••' : inCurrency(trip.toView(v), trip.view);
     final target = g.target;
     final linked = s.investedFor(g); // outros investimentos marcados para esta meta
-    final inFund = (s.portfolio?.now(personId: g.personId).gross ?? 0) + linked;
+    final inFund = s.goalFund(g) + linked; // só a parte desta meta no fundo (as outras metas têm a delas)
     final rate = trip.rate;
     final fundGoal = cur == 'BRL' ? inFund : (rate <= 0 ? 0.0 : inFund / rate);
     final secured = trip.paidGoal + fundGoal;
     final missing = (target - secured).clamp(0, double.infinity).toDouble();
     final days = trip.daysLeft;
     final flag = g.country == null ? null : flagOf(g.country!);
+    // clima de viagem: perto da ida, o destaque ganha as cores da bandeira do destino
+    final dest = destination.value;
+    final heroColors = (dest != null && dest.country == tripCountry(g) ? flagGradient(dest.country) : null) ?? Palette.hero(2);
     final gain = Palette.gain(context), gold = Palette.gold(context);
 
     return Scaffold(
@@ -82,6 +92,12 @@ class _TripPageState extends State<TripPage> {
         title: Text(g.name),
         actions: [
           CurrencyViewButton(s, g),
+          if (localCurrency(g) case final local?)
+            IconButton(
+              tooltip: 'Conversor de moedas',
+              onPressed: () => showConverter(context, s, currency: local),
+              icon: const Icon(Icons.currency_exchange),
+            ),
           IconButton(tooltip: 'Editar meta', onPressed: () => showGoalEditor(context, s, g), icon: const Icon(Icons.edit_outlined)),
         ],
       ),
@@ -105,14 +121,22 @@ class _TripPageState extends State<TripPage> {
         child: RefreshIndicator(
         onRefresh: s.refresh,
         child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
-          // destaque: contagem regressiva e quanto já está garantido
+          // destaque: contagem regressiva e quanto já está garantido (com a foto da meta no fundo, se tiver)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-            child: Container(
+            child: GoalPhotoBuilder(s, g.id, builder: (context, photo) => Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(28),
-                gradient: LinearGradient(colors: Palette.hero(2), begin: Alignment.topLeft, end: Alignment.bottomRight),
+                gradient: LinearGradient(colors: heroColors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+                image: photo == null
+                    ? null
+                    : DecorationImage(
+                        image: photo,
+                        fit: BoxFit.cover,
+                        // escurece a foto para os números brancos continuarem legíveis
+                        colorFilter: ColorFilter.mode(Colors.black.withValues(alpha: 0.5), BlendMode.darken),
+                      ),
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
@@ -155,8 +179,11 @@ class _TripPageState extends State<TripPage> {
                   Expanded(child: _white(context, 'Falta', inGoal(missing))),
                 ]),
               ]),
-            ),
+            )),
           ),
+
+          // a viagem em pedaços: passagens, noites, refeições... ganhando cor conforme o dinheiro entra
+          if (piecesOf(trip, fundGoal) case final pieces?) TripPiecesCard(trip, pieces),
 
           // linha do tempo até a ida, com os prazos
           if (days > 0) _TimelineCard(s, g, trip),
@@ -189,6 +216,9 @@ class _TripPageState extends State<TripPage> {
 
           // comprar a moeda aos poucos
           if (isAbroad(g) || g.currencyPlan != null) CurrencyPlanCard(s, g),
+
+          // gorjeta, tomadas, dinheiro, frases... (sem internet)
+          if (tripCountry(g) case final country?) CountryTipsCard(country),
 
           // parcelas
           if (trip.upcoming.isNotEmpty)
@@ -869,9 +899,12 @@ class _PurchaseEditorState extends State<_PurchaseEditor> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
     setState(() => _busy = true);
-    final err = await widget.s.run((api) => api.deletePurchase(widget.p!.id));
+    final messenger = ScaffoldMessenger.of(context);
+    final p = widget.p!;
+    int? undo;
+    final err = await widget.s.run((api) async => undo = await api.deletePurchase(p.id));
     if (!mounted) return;
     if (err != null) {
       setState(() {
@@ -880,6 +913,7 @@ class _PurchaseEditorState extends State<_PurchaseEditor> {
       });
     } else {
       Navigator.pop(context);
+      showUndo(messenger, widget.s, p.fromFund ? 'Compra apagada. O valor voltou para o fundo.' : 'Compra apagada', undo);
     }
   }
 

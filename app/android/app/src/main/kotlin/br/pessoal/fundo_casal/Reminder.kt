@@ -8,10 +8,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import java.time.LocalDate
 import java.time.ZonedDateTime
 
 /**
- * Lembrete mensal do aporte: uma notificação no dia escolhido, às 9h.
+ * Lembrete mensal do aporte: uma notificação no dia escolhido (dia fixo ou dia útil), às 9h.
  * Tocar nela abre o app direto nos botões de valor ("Aportei R$ 100").
  * Funciona sem servidor: o Android guarda o alarme e o refaz depois de reiniciar o celular.
  * Quem já aportou no mês (ou registrou que pulou) não recebe: cada celular avisa só o próprio dono.
@@ -39,20 +40,30 @@ object Reminder {
     }
     fun markAsked(ctx: Context) = prefs(ctx).edit().putBoolean("asked", true).apply()
 
-    fun set(ctx: Context, on: Boolean, day: Int) {
-        prefs(ctx).edit().putBoolean("on", on).putInt("day", day.coerceIn(1, 28)).apply()
+    /**
+     * [day]: 1 a 28 é dia fixo; acima disso é dia útil, e [dates] traz as próximas datas já calculadas pelo app
+     * (sem fim de semana e feriado). Se a lista acabar sem o app abrir, vale o dia 5.
+     */
+    fun set(ctx: Context, on: Boolean, day: Int, dates: List<String> = emptyList()) {
+        prefs(ctx).edit().putBoolean("on", on).putInt("day", if (day in 1..28) day else 5)
+            .putString("datas", dates.filter { it.length == 10 }.joinToString(",")).apply()
         if (on) schedule(ctx) else cancel(ctx)
     }
+
+    private fun dates(ctx: Context) = (prefs(ctx).getString("datas", null) ?: "").split(",").filter { it.length == 10 }
 
     private fun pending(ctx: Context) = PendingIntent.getBroadcast(
         ctx, 1, Intent(ctx, ReminderReceiver::class.java).setAction(ACTION),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** Próximo dia escolhido às 9h (este mês, se ainda não passou; senão, o próximo). */
+    /** Próximo dia escolhido às 9h: a próxima data da lista que ainda não passou; sem lista, o dia fixo deste mês ou do próximo. */
     fun schedule(ctx: Context) {
         val now = ZonedDateTime.now()
-        var t = now.withDayOfMonth(day(ctx)).withHour(9).withMinute(0).withSecond(0).withNano(0)
+        val next = dates(ctx).asSequence()
+            .mapNotNull { runCatching { LocalDate.parse(it).atTime(9, 0).atZone(now.zone) }.getOrNull() }
+            .firstOrNull { it.isAfter(now) }
+        var t = next ?: now.withDayOfMonth(day(ctx)).withHour(9).withMinute(0).withSecond(0).withNano(0)
         if (!t.isAfter(now)) t = t.plusMonths(1)
         ctx.getSystemService(AlarmManager::class.java)
             .setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t.toInstant().toEpochMilli(), pending(ctx))

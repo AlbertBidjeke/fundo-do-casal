@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -66,6 +67,31 @@ class Api {
     return data;
   }
 
+  /// Pedido com o corpo em bytes (foto) ou que devolve bytes. Mesmo login e mesmos erros do [_send].
+  Future<http.Response> _raw(String method, String path, {Uint8List? body, String? type}) async {
+    final req = http.Request(method, Uri.parse('$apiBase$path'))
+      ..headers.addAll({
+        'X-Aparelho': 'Fundo do Casal (Android)',
+        if (_token != null) 'Authorization': 'Bearer $_token',
+        'Content-Type': ?type,
+      });
+    if (body != null) req.bodyBytes = body;
+    late http.Response res;
+    try {
+      res = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 40)));
+    } catch (_) {
+      throw const ApiError(0, 'Sem conexão com o servidor. Confira a internet e tente de novo.');
+    }
+    if (res.statusCode >= 400) {
+      Object? data;
+      try {
+        data = jsonDecode(utf8.decode(res.bodyBytes));
+      } catch (_) {}
+      throw ApiError(res.statusCode, (data is Map ? data['erro'] as String? : null) ?? 'Erro ${res.statusCode}');
+    }
+    return res;
+  }
+
   Future<void> loginCode(String code) async {
     final r = await _send('POST', '/auth/convite', {'codigo': code});
     await _save(r['token'] as String);
@@ -78,13 +104,39 @@ class Api {
 
   Future<AppData> load() async => AppData.fromJson(await _send('GET', '/dados') as Map<String, dynamic>);
 
-  Future<void> addMovement({required MoveType type, required String date, int cents = 0, String origin = 'manual', String? note}) =>
-      _send('POST', '/movimentos', {'tipo': type.name, 'data': date, 'valor_centavos': cents, 'origem': origin, 'obs': note});
+  /// Devolve o id do registro criado.
+  Future<int?> addMovement({required MoveType type, required String date, int cents = 0, String origin = 'manual', String? note}) async =>
+      ((await _send('POST', '/movimentos', {'tipo': type.name, 'data': date, 'valor_centavos': cents, 'origem': origin, 'obs': note})) as Map?)?['id']
+          as int?;
+
+  /// Aporte programado conferido no banco: deixa de ficar "a confirmar".
+  Future<void> confirmMovement(int id) => _send('POST', '/movimentos/$id/confirmar', {});
+
+  /// Aporte programado no banco: o servidor registra sozinho no [day] de cada mês.
+  Future<void> saveProgramado(int cents, int day) => _send('PUT', '/programado', {'valor_centavos': cents, 'dia': day});
+  Future<void> deleteProgramado() => _send('DELETE', '/programado');
+
+  /// Divisão do fundo entre as metas (por ordem ou por porcentagem).
+  Future<void> saveSplit(Map<String, Object> cfg) => _send('PUT', '/config/divisao', cfg);
+
+  /// Cartela da viagem: casas em centavos.
+  Future<void> addCard(List<int> cells, {int? goalId}) => _send('POST', '/cartelas', {'valores': cells, 'meta_id': goalId});
+  Future<void> deleteCard(int id) => _send('DELETE', '/cartelas/$id');
+
+  /// Risca a casa. Com [movementId], usa um aporte já registrado; sem ele, registra hoje um aporte do valor da casa.
+  /// Devolve o id do aporte.
+  Future<int?> markCell(int cardId, int cell, {int? movementId}) async =>
+      ((await _send('POST', '/cartelas/$cardId/casas/$cell', {'movimento_id': ?movementId})) as Map?)?['movimento_id'] as int?;
+  Future<void> unmarkCell(int cardId, int cell) => _send('DELETE', '/cartelas/$cardId/casas/$cell');
 
   Future<void> editMovement(int id, {required MoveType type, required String date, int cents = 0, String? note}) =>
       _send('PUT', '/movimentos/$id', {'tipo': type.name, 'data': date, 'valor_centavos': cents, 'obs': note});
 
-  Future<void> deleteMovement(int id) => _send('DELETE', '/movimentos/$id');
+  /// Apaga e devolve o número para desfazer (o servidor guarda o registro por 1 dia).
+  Future<int?> deleteMovement(int id) async => ((await _send('DELETE', '/movimentos/$id')) as Map?)?['desfazer'] as int?;
+
+  /// Traz de volta o que foi apagado (aporte, saque ou compra), igual ao que era.
+  Future<void> undo(int id) => _send('POST', '/desfazer/$id');
 
   Future<void> saveGoal({
     int? id,
@@ -110,7 +162,38 @@ class Api {
 
   /// Compra da viagem (nova ou editada). [body] já no formato do servidor.
   Future<void> savePurchase(int? id, Map<String, dynamic> body) => _send(id == null ? 'POST' : 'PUT', id == null ? '/compras' : '/compras/$id', body);
-  Future<void> deletePurchase(int id) => _send('DELETE', '/compras/$id');
+  Future<int?> deletePurchase(int id) async => ((await _send('DELETE', '/compras/$id')) as Map?)?['desfazer'] as int?;
+
+  /// Foto de capa da meta: baixar (null se não tiver), trocar (devolve a versão) e tirar.
+  Future<Uint8List?> goalPhoto(int goalId) async {
+    try {
+      return (await _raw('GET', '/metas/$goalId/foto')).bodyBytes;
+    } on ApiError catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  Future<String?> saveGoalPhoto(int goalId, Uint8List bytes, String type) async {
+    final r = await _raw('PUT', '/metas/$goalId/foto', body: bytes, type: type);
+    return (jsonDecode(utf8.decode(r.bodyBytes)) as Map)['versao'] as String?;
+  }
+
+  Future<void> deleteGoalPhoto(int goalId) => _send('DELETE', '/metas/$goalId/foto');
+
+  /// Desafios do mês do casal. Concluir com [save] cria o aporte com o que economizaram.
+  Future<void> addChallenge(String title, {String? month, int? estimateCents}) => _send('POST', '/desafios', {
+        'titulo': title,
+        'mes': ?month,
+        'estimativa_centavos': ?estimateCents,
+      });
+  Future<void> updateChallenge(int id, {String? status, int? savedCents, bool save = false, String? date}) => _send('PUT', '/desafios/$id', {
+        'status': ?status,
+        'economia_centavos': ?savedCents,
+        if (save) 'aportar': true,
+        'data': ?date,
+      });
+  Future<void> deleteChallenge(int id) => _send('DELETE', '/desafios/$id');
 
   /// Extrato do banco ou da B3: novos aportes/saques e registros a confirmar (só data, tipo e valor).
   Future<void> importStatement(String source, List<Map<String, Object?>> fresh, List<Map<String, Object?>> confirm) =>

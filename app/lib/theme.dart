@@ -41,9 +41,10 @@ TextStyle numStyle(TextStyle? base, {FontWeight weight = FontWeight.w700, Color?
 /// "ana" -> "Ana"
 String cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
-ThemeData buildTheme(Brightness b) {
+/// [seed]: cor da bandeira do destino perto da viagem ("clima de viagem"); sem ela, o verde do app.
+ThemeData buildTheme(Brightness b, {Color? seed}) {
   final dark = b == Brightness.dark;
-  final base = ColorScheme.fromSeed(seedColor: brand, brightness: b);
+  final base = ColorScheme.fromSeed(seedColor: seed ?? brand, brightness: b);
   final bg = dark ? const Color(0xFF0D1311) : const Color(0xFFF3F4EF);
   final card = dark ? const Color(0xFF17201D) : Colors.white;
   final soft = dark ? const Color(0xFF1F2A26) : const Color(0xFFF1F3EE);
@@ -100,8 +101,8 @@ ThemeData buildTheme(Brightness b) {
     ),
     textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(shape: const StadiumBorder())),
     floatingActionButtonTheme: FloatingActionButtonThemeData(
-      backgroundColor: dark ? const Color(0xFF2E9A82) : brand,
-      foregroundColor: Colors.white,
+      backgroundColor: seed == null ? (dark ? const Color(0xFF2E9A82) : brand) : (dark ? cs.primaryContainer : cs.primary),
+      foregroundColor: seed == null ? Colors.white : (dark ? cs.onPrimaryContainer : cs.onPrimary),
       elevation: 2,
       shape: const StadiumBorder(),
       extendedTextStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),

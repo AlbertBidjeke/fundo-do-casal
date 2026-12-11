@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'calc.dart';
 import 'format.dart';
+import 'model.dart';
 import 'state.dart';
 
 class Milestone {
@@ -83,10 +84,9 @@ MilestoneBoard milestones(AppState s) {
     final mine = g.isCouple ? months : p.monthly(personId: g.personId);
     final start = g.createdOn.isEmpty ? '' : g.createdOn.substring(0, 7);
     for (final step in _goalSteps) {
+      // a parte da meta no fundo em cada fim de mês (cada meta tem a sua), mais compras e outros investimentos
       final hit = mine
-          .where((m) =>
-              m.date.substring(0, 7).compareTo(start) >= 0 &&
-              m.gross + s.purchasedBrl(g, until: m.date) + s.investedFor(g, until: m.date) >= target * step / 100)
+          .where((m) => m.date.substring(0, 7).compareTo(start) >= 0 && s.goalValueAt(g, m.date) >= target * step / 100)
           .firstOrNull;
       if (hit == null) break;
       done.add(Milestone(
@@ -113,13 +113,23 @@ const _seenKey = 'marcos_vistos';
 
 /// Marcos novos desde a última vez. Na primeira vez só guarda os atuais, sem comemorar o passado.
 Future<List<Milestone>> newMilestones(AppState s) async {
-  final board = milestones(s);
+  final ready = readyMilestones(milestones(s).done, s.data?.movements ?? const []);
   final prefs = await SharedPreferences.getInstance();
   final seen = prefs.getStringList(_seenKey);
-  final ids = board.done.map((m) => m.id).toList();
+  final ids = ready.map((m) => m.id).toList();
   await prefs.setStringList(_seenKey, {...?seen, ...ids}.toList());
   if (seen == null) return [];
-  return board.done.where((m) => !seen.contains(m.id)).toList();
+  return ready.where((m) => !seen.contains(m.id)).toList();
+}
+
+/// Marcos que já dá para comemorar. Um aporte programado ainda "a confirmar" pode não ter saído no banco: o que foi
+/// atingido a partir da data dele espera a confirmação (nem comemora nem fica marcado como visto).
+List<Milestone> readyMilestones(List<Milestone> done, List<Movement> moves) {
+  String? first;
+  for (final m in moves) {
+    if (m.pending && (first == null || m.date.compareTo(first) < 0)) first = m.date;
+  }
+  return first == null ? done : done.where((m) => m.date.compareTo(first!) < 0).toList();
 }
 
 /// Marcos atingidos dentro de um mês (AAAA-MM).

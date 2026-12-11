@@ -10,9 +10,10 @@ class Native {
 
   /// Agenda (ou cancela) o lembrete mensal no dia escolhido, às 9h.
   /// [doneMonth] (AAAA-MM): último mês em que a pessoa aportou ou registrou que pulou; nesse mês o lembrete não toca.
-  static Future<bool> setReminder({required bool on, required int day, String? doneMonth}) async {
+  /// [dates] (AAAA-MM-DD): as próximas datas, já calculadas (dia útil sem fim de semana e feriado); o celular agenda a próxima.
+  static Future<bool> setReminder({required bool on, required int day, String? doneMonth, List<String> dates = const []}) async {
     if (!available) return false;
-    return await _ch.invokeMethod<bool>('setReminder', {'on': on, 'day': day, 'feito': doneMonth}) ?? false;
+    return await _ch.invokeMethod<bool>('setReminder', {'on': on, 'day': day, 'feito': doneMonth, 'datas': dates}) ?? false;
   }
 
   /// O app foi aberto pela notificação do lembrete? (consome o aviso)
@@ -41,10 +42,19 @@ class Native {
     await _ch.invokeMethod<bool>('setDeadlines', {'lista': list});
   }
 
-  /// Atalho do ícone que abriu o app: "aporte", "moeda" ou null. (consome o aviso)
+  /// Atalho do ícone que abriu o app: "aporte", "moeda", "conversor" ou null. (consome o aviso)
   static Future<String?> openedFromShortcut() async {
     if (!available) return null;
     return await _ch.invokeMethod<String>('openedFromShortcut');
+  }
+
+  /// Extrato que outro app compartilhou com este (nome e conteúdo), ou null. (consome o aviso)
+  /// Dá erro (PlatformException) se o arquivo não puder ser lido.
+  static Future<(String, Uint8List)?> openedWithFile() async {
+    if (!available) return null;
+    final m = await _ch.invokeMapMethod<String, dynamic>('openedWithFile');
+    if (m == null) return null;
+    return ('${m['nome']}', m['bytes'] as Uint8List);
   }
 
   /// O app foi aberto pela notificação do resumo? (consome o aviso)

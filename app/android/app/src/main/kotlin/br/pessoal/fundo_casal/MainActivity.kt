@@ -3,7 +3,10 @@ package br.pessoal.fundo_casal
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Parcelable
+import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -16,8 +19,10 @@ class MainActivity : FlutterFragmentActivity() {
     private val notifReq = 5021
     private var notifThen: (() -> Unit)? = null
     private var notifResult: MethodChannel.Result? = null
-    /** Atalho do ícone que abriu o app ("aporte" ou "moeda"), até o app mostrar a tela dele. */
+    /** Atalho do ícone que abriu o app ("aporte", "moeda" ou "conversor"), até o app mostrar a tela dele. */
     @Volatile private var pendingShortcut: String? = null
+    /** Extrato compartilhado com o app, até o app (já desbloqueado) abrir a importação. */
+    @Volatile private var pendingFile: Uri? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -29,12 +34,13 @@ class MainActivity : FlutterFragmentActivity() {
                     "setReminder" -> {
                         val on = call.argument<Boolean>("on") == true
                         val day = call.argument<Int>("day") ?: 5
+                        val dates = call.argument<List<String>>("datas") ?: emptyList()
                         Reminder.setDone(this, call.argument<String>("feito"))
                         when {
-                            !on -> { Reminder.set(this, false, day); result.success(false) }
-                            notifGranted() -> { Reminder.set(this, true, day); result.success(true) }
-                            Reminder.asked(this) -> { Reminder.set(this, true, day); result.success(false) }
-                            else -> askNotif(result) { Reminder.set(this, true, day) }
+                            !on -> { Reminder.set(this, false, day, dates); result.success(false) }
+                            notifGranted() -> { Reminder.set(this, true, day, dates); result.success(true) }
+                            Reminder.asked(this) -> { Reminder.set(this, true, day, dates); result.success(false) }
+                            else -> askNotif(result) { Reminder.set(this, true, day, dates) }
                         }
                     }
                     // --- resumo do mês (dia 1) ---
@@ -70,6 +76,11 @@ class MainActivity : FlutterFragmentActivity() {
                         val v = pendingShortcut
                         pendingShortcut = null
                         result.success(v)
+                    }
+                    "openedWithFile" -> {
+                        val uri = pendingFile
+                        pendingFile = null
+                        if (uri == null) result.success(null) else background(result) { readShared(uri) }
                     }
                     "openedFromReminder" -> {
                         val v = Reminder.pendingOpen
@@ -117,10 +128,46 @@ class MainActivity : FlutterFragmentActivity() {
             i.removeExtra(Reminder.EXTRA_OPEN)
         }
         val shortcut = i?.getStringExtra("atalho")
-        if (shortcut == "aporte" || shortcut == "moeda") {
+        if (shortcut == "aporte" || shortcut == "moeda" || shortcut == "conversor") {
             pendingShortcut = shortcut
             i?.removeExtra("atalho")
         }
+        // arquivo compartilhado (Compartilhar) ou aberto pelos arquivos do celular (Abrir com)
+        val uri = when {
+            i == null -> null
+            i.action == Intent.ACTION_SEND -> streamOf(i)
+            i.action == Intent.ACTION_VIEW -> i.data
+            else -> null
+        }
+        if (uri != null) {
+            pendingFile = uri
+            i?.action = Intent.ACTION_MAIN // não abre de novo se a tela for recriada
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun streamOf(i: Intent): Uri? =
+        (if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else i.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM) as? Uri)
+            ?: i.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+
+    /** Nome e conteúdo do arquivo compartilhado (até 10 MB; um extrato tem bem menos). */
+    private fun readShared(uri: Uri): Map<String, Any> {
+        var name = uri.lastPathSegment ?: "extrato"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
+        }
+        val bytes = contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > 10 * 1024 * 1024) throw IllegalStateException("Arquivo grande demais para um extrato")
+            }
+            out.toByteArray()
+        } ?: throw IllegalStateException("Não consegui abrir o arquivo")
+        return mapOf("nome" to name, "bytes" to bytes)
     }
 
     /** Roda fora da tela principal (internet) e devolve o resultado ao app. */

@@ -17,3 +17,5 @@ key.properties
 key.properties
 *.jks
 
+# Arquivos de sessão do compilador Kotlin (criados a cada build)
+.kotlin/

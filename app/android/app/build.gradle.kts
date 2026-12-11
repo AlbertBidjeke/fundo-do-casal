@@ -47,6 +47,12 @@ android {
             signingConfig = if (keyProps.isNotEmpty()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
+
+    // O lint de release do Android quebra no Java 17 ao ler o plugin de fotos (image_picker): a ferramenta do
+    // Android Gradle Plugin 9 chama uma função que só existe no Java 21. O código Dart passa pelo flutter analyze.
+    lint {
+        checkReleaseBuilds = false
+    }
 }
 
 kotlin {

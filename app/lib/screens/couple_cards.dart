@@ -15,24 +15,33 @@ double paidIn(AppData d, int personId, String month) => d.movements
     .where((m) => m.personId == personId && m.type == MoveType.aporte && m.date.startsWith(month))
     .fold(0.0, (a, m) => a + m.amount);
 
-/// O que a meta do casal mais apertada pede neste mês, contando do começo do mês
-/// (assim o pedido não muda depois que alguém aporta).
-(double, Goal)? monthlyAsk(AppState s) {
+/// O que as metas do casal pedem neste mês, somadas (cada uma conta só com a sua parte do fundo),
+/// contando do começo do mês (assim o pedido não muda depois que alguém aporta).
+(double, List<Goal>)? monthlyAsk(AppState s) {
   final d = s.data!;
   final t = parseIso(d.today);
   final month = d.today.substring(0, 7);
   final prevEnd = isoDate(DateTime.utc(t.year, t.month, 0)); // último dia do mês passado
-  (double, Goal)? best;
+  var total = 0.0;
+  final goals = <Goal>[];
   for (final g in d.goals) {
     if (!g.isCouple || g.deadline.compareTo(month) < 0) continue;
     final target = s.goalTargetBrl(g);
     final start = s.goalValueAt(g, prevEnd);
-    if (start >= target) continue;
+    if (start >= target || s.goalCurrent(g) >= target) continue; // já chegou (no começo do mês ou agora)
     final need = monthlyContribution(start, target, math.max(1, monthsUntil(prevEnd, g.deadline)), s.monthlyRate);
-    if (need > 0 && (best == null || need > best.$1)) best = (need, g);
+    if (need > 0) {
+      total += need;
+      goals.add(g);
+    }
   }
-  return best;
+  return goals.isEmpty ? null : (total, goals);
 }
+
+/// "Viagem", "Viagem e Reserva", "Viagem, Carro e Reserva".
+String namesList(List<String> names) => names.length <= 1
+    ? names.join()
+    : '${names.sublist(0, names.length - 1).join(', ')} e ${names.last}';
 
 /// Combinado do mês: quanto cada um já colocou e quanto a meta pede de cada um.
 class CombinadoCard extends StatelessWidget {
@@ -54,9 +63,8 @@ class CombinadoCard extends StatelessWidget {
         Text(
           ask == null
               ? 'Nenhuma meta do casal pede aporte agora. Aqui aparece quem já colocou dinheiro este mês.'
-              : d.people.length > 1
-              ? 'A meta ${ask.$2.name} pede ${money(ask.$1)} este mês: ${money(each!)} de cada um.'
-              : 'A meta ${ask.$2.name} pede ${money(ask.$1)} este mês.',
+              : '${ask.$2.length == 1 ? 'A meta ${ask.$2.first.name} pede' : 'As metas ${namesList([for (final g in ask.$2) g.name])} pedem'} '
+                  '${money(ask.$1)} este mês${d.people.length > 1 ? ': ${money(each!)} de cada um' : ''}.',
           style: t.bodyMedium?.copyWith(color: muted),
         ),
         const SizedBox(height: 8),

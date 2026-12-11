@@ -31,8 +31,11 @@ export default {
   },
   async scheduled(_ev, env, ctx) {
     ctx.waitUntil(atualizarSelic(env));
+    ctx.waitUntil(registrarProgramados(env).catch((e) => console.error('programados', e)));
     ctx.waitUntil(atualizarIpca(env).catch((e) => console.error('ipca', e)));
     ctx.waitUntil(atualizarHistorico(env).then(() => atualizarCotacaoAtual(env)).catch((e) => console.error('cotações', e)));
+    // o que foi apagado só pode ser desfeito por 1 dia
+    ctx.waitUntil(env.DB.prepare("DELETE FROM desfazer WHERE criado_em < datetime('now', '-1 day')").run().catch((e) => console.error('desfazer', e)));
   },
 };
 
@@ -68,6 +71,16 @@ async function rotear(req, env, ctx) {
   r = p.match(/^\/compras\/(\d+)$/);
   if (r && m === 'PUT') return salvarCompra(req, env, eu, +r[1]);
   if (r && m === 'DELETE') return apagarCompra(env, eu, +r[1]);
+  r = p.match(/^\/desfazer\/(\d+)$/);
+  if (r && m === 'POST') return desfazer(env, eu, +r[1]);
+  r = p.match(/^\/metas\/(\d+)\/foto$/);
+  if (r && m === 'GET') return lerFoto(env, +r[1]);
+  if (r && m === 'PUT') return salvarFoto(req, env, eu, +r[1]);
+  if (r && m === 'DELETE') return apagarFoto(env, eu, +r[1]);
+  if (p === '/desafios' && m === 'POST') return criarDesafio(req, env, eu);
+  r = p.match(/^\/desafios\/(\d+)$/);
+  if (r && m === 'PUT') return atualizarDesafio(req, env, eu, +r[1]);
+  if (r && m === 'DELETE') return apagarDesafio(env, eu, +r[1]);
   r = p.match(/^\/metas\/(\d+)\/plano$/);
   if (r && m === 'PUT') return salvarPlano(req, env, eu, +r[1]);
   if (p === '/checklist' && m === 'POST') return salvarTarefa(req, env, eu, null);
@@ -84,6 +97,17 @@ async function rotear(req, env, ctx) {
   if (r && m === 'PUT') return salvarMovInv(req, env, eu, null, +r[1]);
   if (r && m === 'DELETE') return apagarMovInv(env, eu, +r[1]);
   if (p === '/acessos' && m === 'GET') return listarAcessos(env);
+  if (p === '/config/divisao' && m === 'PUT') return salvarDivisao(req, env);
+  if (p === '/programado' && m === 'PUT') return salvarProgramado(req, env, eu);
+  if (p === '/programado' && m === 'DELETE') return apagarProgramado(env, eu);
+  r = p.match(/^\/movimentos\/(\d+)\/confirmar$/);
+  if (r && m === 'POST') return confirmarProgramado(env, eu, +r[1]);
+  if (p === '/cartelas' && m === 'POST') return criarCartela(req, env, eu);
+  r = p.match(/^\/cartelas\/(\d+)$/);
+  if (r && m === 'DELETE') return apagarCartela(env, +r[1]);
+  r = p.match(/^\/cartelas\/(\d+)\/casas\/(\d+)$/);
+  if (r && m === 'POST') return riscarCasa(req, env, eu, +r[1], +r[2]);
+  if (r && m === 'DELETE') return desmarcarCasa(env, +r[1], +r[2]);
   throw new Erro(404, 'Rota não encontrada');
 }
 
@@ -181,7 +205,13 @@ async function dados(env, ctx, eu) {
   const temCotacao = await env.DB.prepare('SELECT COUNT(*) AS n FROM cotacao_atual').first();
   if (!temCotacao.n) await atualizarCotacaoAtual(env).catch((e) => console.error('cotações', e));
 
-  const [pessoas, movimentos, metas, selic, config, cotacoesAtuais, compras, quedas, checklist, investimentos, invMovs, ipca] = await Promise.all([
+  // aporte programado do dia: já aparece "a confirmar" quando alguém abre o app
+  await registrarProgramados(env).catch((e) => console.error('programados', e));
+
+  // tabelas novas: sem elas ainda (servidor atualizado antes do banco), a tela abre sem esses dados
+  const vazio = () => ({ results: [] });
+  const [pessoas, movimentos, metas, selic, config, cotacoesAtuais, compras, quedas, checklist, investimentos, invMovs, ipca, fotos, desafios,
+    programados, cartelas, casas] = await Promise.all([
     env.DB.prepare('SELECT * FROM pessoas ORDER BY id').all(),
     env.DB.prepare('SELECT id, pessoa_id, ativo, data, tipo, valor_centavos, status, origem, obs FROM movimentos ORDER BY data, id').all(),
     env.DB.prepare('SELECT * FROM metas ORDER BY prazo, id').all(),
@@ -190,14 +220,20 @@ async function dados(env, ctx, eu) {
         SELECT MIN(data) AS d FROM movimentos UNION ALL SELECT MIN(data) FROM inv_movimentos UNION ALL SELECT ?)) ORDER BY data`)
       .bind(`${+hojeBR().slice(0, 4) - 1}-01-01`).all(),
     env.DB.prepare('SELECT chave, valor FROM config').all(),
-    env.DB.prepare('SELECT moeda, valor FROM cotacao_atual').all(),
+    env.DB.prepare('SELECT moeda, valor, buscado_em FROM cotacao_atual').all(),
     env.DB.prepare('SELECT * FROM compras ORDER BY data, id').all(),
     quedasAno(env),
     env.DB.prepare("SELECT * FROM checklist ORDER BY COALESCE(prazo, '9999-12-31'), id").all(),
     env.DB.prepare('SELECT * FROM investimentos ORDER BY id').all(),
     env.DB.prepare('SELECT * FROM inv_movimentos ORDER BY data, id').all(),
     // inflação desde 2026 (o casal começou em 2026); sem a tabela ainda, a tela abre sem ela
-    env.DB.prepare("SELECT mes, variacao FROM ipca WHERE mes >= '2026-01' ORDER BY mes").all().catch(() => ({ results: [] })),
+    env.DB.prepare("SELECT mes, variacao FROM ipca WHERE mes >= '2026-01' ORDER BY mes").all().catch(vazio),
+    env.DB.prepare('SELECT meta_id, atualizado_em FROM fotos_meta').all().catch(vazio),
+    env.DB.prepare('SELECT * FROM desafios ORDER BY mes, id').all().catch(vazio),
+    env.DB.prepare('SELECT pessoa_id, valor_centavos, dia, desde, ultimo_mes FROM programados ORDER BY pessoa_id').all().catch(vazio),
+    env.DB.prepare('SELECT * FROM cartelas ORDER BY id').all().catch(vazio),
+    // casa riscada só vale enquanto o aporte que a riscou existir (apagou o aporte, a casa fica livre; desfez, volta)
+    env.DB.prepare('SELECT c.* FROM cartela_casas c JOIN movimentos m ON m.id = c.movimento_id ORDER BY c.cartela_id, c.casa').all().catch(vazio),
   ]);
   if (!ipca.results.length) ctx.waitUntil(atualizarIpca(env).catch((e) => console.error('ipca', e)));
   return json({
@@ -208,12 +244,18 @@ async function dados(env, ctx, eu) {
     selic: selic.results.map((s) => [s.data, s.taxa]),
     config: Object.fromEntries(config.results.map((c) => [c.chave, c.valor])),
     cotacoes: Object.fromEntries(cotacoesAtuais.results.map((c) => [c.moeda, c.valor])),
+    // quando o servidor buscou essas cotações (ms): o conversor do app diz de quando é a cotação guardada
+    cotacoes_em: cotacoesAtuais.results.reduce((a, c) => Math.max(a, c.buscado_em || 0), 0) || null,
     compras: compras.results.map((c) => ({ ...c, movimentos: undefined })),
     quedas_ano: quedas,
     checklist: checklist.results,
     investimentos: investimentos.results.map((x) => ({ ...x, isento: !!x.isento })),
     inv_movimentos: invMovs.results,
     ipca: ipca.results.map((x) => [x.mes, x.variacao]),
+    fotos: Object.fromEntries(fotos.results.map((f) => [f.meta_id, f.atualizado_em])),
+    desafios: desafios.results,
+    programados: programados.results,
+    cartelas: cartelas.results.map((c) => ({ ...c, valores: JSON.parse(c.valores || '[]'), casas: casas.results.filter((x) => x.cartela_id === c.id) })),
     hoje: hojeBR(),
   });
 }
@@ -221,7 +263,7 @@ async function dados(env, ctx, eu) {
 async function atualizarMe(req, env, eu) {
   const b = await corpo(req);
   const nome = b.nome === undefined ? eu.nome : texto(b.nome, 1, 40, 'nome');
-  const dia = b.dia_lembrete === undefined ? eu.dia_lembrete : inteiro(b.dia_lembrete, 1, 28, 'dia do lembrete');
+  const dia = b.dia_lembrete === undefined ? eu.dia_lembrete : diaLembrete(b.dia_lembrete);
   const ativo = b.lembrete_ativo === undefined ? eu.lembrete_ativo : (b.lembrete_ativo ? 1 : 0);
   let valores = eu.valores_rapidos;
   if (b.valores_rapidos !== undefined) {
@@ -232,6 +274,13 @@ async function atualizarMe(req, env, eu) {
     .bind(nome, dia, ativo, valores, eu.id).run();
   const p = await env.DB.prepare('SELECT * FROM pessoas WHERE id = ?').bind(eu.id).first();
   return json(pessoaPublica(p));
+}
+
+/** 1 a 28: dia fixo do mês; 101 a 105: 1º a 5º dia útil; 199: último dia útil. */
+function diaLembrete(v) {
+  const n = Number(v);
+  if (Number.isInteger(n) && ((n >= 1 && n <= 28) || (n >= 101 && n <= 105) || n === 199)) return n;
+  throw new Erro(400, 'Valor inválido: dia do lembrete');
 }
 
 function lerMovimento(b) {
@@ -264,15 +313,18 @@ async function editarMovimento(req, env, eu, id) {
   await doDono(env, eu, id);
   const x = lerMovimento(await corpo(req));
   // editado à mão: volta a ser estimado até a próxima conferência
-  await env.DB.prepare("UPDATE movimentos SET ativo = ?, data = ?, tipo = ?, valor_centavos = ?, obs = ?, status = 'estimado', atualizado_em = datetime('now') WHERE id = ?")
+  // aporte programado editado à mão já foi conferido: deixa de ficar "a confirmar"
+  await env.DB.prepare(`UPDATE movimentos SET ativo = ?, data = ?, tipo = ?, valor_centavos = ?, obs = ?, status = 'estimado',
+      origem = CASE origem WHEN 'programado' THEN 'programado_ok' ELSE origem END, atualizado_em = datetime('now') WHERE id = ?`)
     .bind(x.ativo, x.data, x.tipo, x.valor, x.obs, id).run();
   return json({ ok: true });
 }
 
 async function apagarMovimento(env, eu, id) {
   await doDono(env, eu, id);
-  await env.DB.prepare('DELETE FROM movimentos WHERE id = ?').bind(id).run();
-  return json({ ok: true });
+  const mov = await env.DB.prepare('SELECT * FROM movimentos WHERE id = ?').bind(id).first();
+  const desfazer = await guardarApagado(env, eu, 'movimento', { movimentos: [mov] }, [env.DB.prepare('DELETE FROM movimentos WHERE id = ?').bind(id)]);
+  return json({ ok: true, desfazer });
 }
 
 async function salvarMeta(req, env, eu, id) {
@@ -308,10 +360,12 @@ async function apagarMeta(env, eu, id) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM compras WHERE meta_id = ?').bind(id),
     env.DB.prepare('DELETE FROM checklist WHERE meta_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM fotos_meta WHERE meta_id = ?').bind(id),
     // investimentos que contavam para a meta continuam existindo, só deixam de contar para ela
     env.DB.prepare('UPDATE investimentos SET meta_id = NULL WHERE meta_id = ?').bind(id),
     env.DB.prepare('DELETE FROM metas WHERE id = ?').bind(id),
   ]);
+  await env.DB.prepare('UPDATE cartelas SET meta_id = NULL WHERE meta_id = ?').bind(id).run().catch(() => {});
   return json({ ok: true });
 }
 
@@ -350,7 +404,8 @@ async function importar(req, env, eu) {
     const data = dataValida(x.data);
     if (data > hoje) throw new Erro(400, 'Linha com data no futuro');
     const valor = inteiro(x.valor_centavos, 1, 100_000_000_00, 'valor');
-    stmts.push(env.DB.prepare("UPDATE movimentos SET data = ?, valor_centavos = ?, status = 'confirmado', atualizado_em = datetime('now') WHERE id = ?")
+    stmts.push(env.DB.prepare(`UPDATE movimentos SET data = ?, valor_centavos = ?, status = 'confirmado',
+        origem = CASE origem WHEN 'programado' THEN 'programado_ok' ELSE origem END, atualizado_em = datetime('now') WHERE id = ?`)
       .bind(data, valor, id));
   }
   await env.DB.batch(stmts);
@@ -408,38 +463,192 @@ async function salvarCompra(req, env, eu, id) {
     if (!anterior) throw new Erro(404, 'Compra não encontrada');
     await metaPermitida(env, eu, anterior.meta_id);
   }
-  // refaz os saques: apaga os da versão anterior e cria os novos, tudo de uma vez
-  const stmts = [];
-  for (const mid of JSON.parse(anterior?.movimentos || '[]')) stmts.push(env.DB.prepare('DELETE FROM movimentos WHERE id = ?').bind(mid));
-  if (stmts.length) await env.DB.batch(stmts);
-  const novos = [];
+  // Tudo num batch só (o D1 roda o batch como uma transação): apaga os saques da versão anterior, grava a compra
+  // e cria os saques novos. Se qualquer passo falhar, nada muda: não sobra saque solto nem compra sem os seus saques.
+  const campos = [metaId, item, descricao, data, moeda, valor, brl, origem, pagoPor, parcelas, primeira, cancelar];
+  const stmts = JSON.parse(anterior?.movimentos || '[]').map((mid) => env.DB.prepare('DELETE FROM movimentos WHERE id = ?').bind(mid));
+  const posCompra = stmts.length;
+  stmts.push(id
+    ? env.DB.prepare(
+      'UPDATE compras SET meta_id = ?, item = ?, descricao = ?, data = ?, moeda = ?, valor = ?, valor_brl_centavos = ?, origem = ?, pago_por = ?, parcelas = ?, primeira_parcela = ?, cancelar_ate = ?, movimentos = NULL WHERE id = ?',
+    ).bind(...campos, id)
+    : env.DB.prepare(
+      'INSERT INTO compras (meta_id, item, descricao, data, moeda, valor, valor_brl_centavos, origem, pago_por, parcelas, primeira_parcela, cancelar_ate, movimentos, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?) RETURNING id',
+    ).bind(...campos, eu.id));
+  // cada saque entra na lista da compra logo depois de criado (last_insert_rowid = o saque recém-criado);
+  // a compra nova é a de maior id, porque ninguém mais grava no meio da transação
+  const obs = ('Compra da viagem: ' + descricao).slice(0, 200);
+  const anotar = "UPDATE compras SET movimentos = json_insert(COALESCE(movimentos, '[]'), '$[#]', last_insert_rowid()) WHERE id = ";
   for (const s of saques) {
-    const r = await env.DB.prepare("INSERT INTO movimentos (pessoa_id, ativo, data, tipo, valor_centavos, origem, obs) VALUES (?, 'TESOURO_RESERVA', ?, 'saque', ?, 'compra', ?) RETURNING id")
-      .bind(s.pessoa, data, s.valor, ('Compra da viagem: ' + descricao).slice(0, 200)).first();
-    novos.push(r.id);
+    stmts.push(env.DB.prepare("INSERT INTO movimentos (pessoa_id, ativo, data, tipo, valor_centavos, origem, obs) VALUES (?, 'TESOURO_RESERVA', ?, 'saque', ?, 'compra', ?)")
+      .bind(s.pessoa, data, s.valor, obs));
+    stmts.push(id ? env.DB.prepare(anotar + '?').bind(id) : env.DB.prepare(anotar + '(SELECT MAX(id) FROM compras)'));
   }
-  const movs = novos.length ? JSON.stringify(novos) : null;
-  const campos = [metaId, item, descricao, data, moeda, valor, brl, origem, pagoPor, parcelas, primeira, cancelar, movs];
-  if (id) {
-    await env.DB.prepare(
-      'UPDATE compras SET meta_id = ?, item = ?, descricao = ?, data = ?, moeda = ?, valor = ?, valor_brl_centavos = ?, origem = ?, pago_por = ?, parcelas = ?, primeira_parcela = ?, cancelar_ate = ?, movimentos = ? WHERE id = ?',
-    ).bind(...campos, id).run();
-    return json({ id });
-  }
-  const r = await env.DB.prepare(
-    'INSERT INTO compras (meta_id, item, descricao, data, moeda, valor, valor_brl_centavos, origem, pago_por, parcelas, primeira_parcela, cancelar_ate, movimentos, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
-  ).bind(...campos, eu.id).first();
-  return json({ id: r.id }, 201);
+  const r = await env.DB.batch(stmts);
+  if (id) return json({ id });
+  return json({ id: r[posCompra].results[0].id }, 201);
 }
 
 async function apagarCompra(env, eu, id) {
-  const c = await env.DB.prepare('SELECT meta_id, movimentos FROM compras WHERE id = ?').bind(id).first();
+  const c = await env.DB.prepare('SELECT * FROM compras WHERE id = ?').bind(id).first();
   if (!c) throw new Erro(404, 'Compra não encontrada');
   await metaPermitida(env, eu, c.meta_id);
   // a compra some e o dinheiro volta para o fundo (os saques dela são apagados)
-  const stmts = JSON.parse(c.movimentos || '[]').map((mid) => env.DB.prepare('DELETE FROM movimentos WHERE id = ?').bind(mid));
+  const ids = JSON.parse(c.movimentos || '[]');
+  const movs = ids.length
+    ? (await env.DB.prepare(`SELECT * FROM movimentos WHERE id IN (${ids.map(() => '?').join(', ')})`).bind(...ids).all()).results
+    : [];
+  const stmts = ids.map((mid) => env.DB.prepare('DELETE FROM movimentos WHERE id = ?').bind(mid));
   stmts.push(env.DB.prepare('DELETE FROM compras WHERE id = ?').bind(id));
-  await env.DB.batch(stmts);
+  const desfazer = await guardarApagado(env, eu, 'compra', { compra: c, movimentos: movs }, stmts);
+  return json({ ok: true, desfazer });
+}
+
+/* ------------------------------------------------------------------ desfazer */
+// O que foi apagado fica guardado no servidor por 1 dia. O app mostra "Desfazer" por alguns segundos
+// e pede de volta só pelo número: o servidor devolve exatamente o que apagou (mesmos ids e datas).
+
+const COLUNAS = {
+  movimentos: ['id', 'pessoa_id', 'ativo', 'data', 'tipo', 'valor_centavos', 'status', 'origem', 'obs', 'criado_em', 'atualizado_em'],
+  compras: ['id', 'meta_id', 'item', 'descricao', 'data', 'moeda', 'valor', 'valor_brl_centavos', 'origem', 'pago_por', 'parcelas',
+    'primeira_parcela', 'cancelar_ate', 'movimentos', 'criado_por', 'criado_em'],
+};
+
+async function guardarApagado(env, eu, tipo, dados, apagar) {
+  const r = await env.DB.batch([
+    env.DB.prepare('INSERT INTO desfazer (pessoa_id, tipo, dados) VALUES (?, ?, ?) RETURNING id').bind(eu.id, tipo, JSON.stringify(dados)),
+    ...apagar,
+  ]);
+  return r[0].results[0].id;
+}
+
+function reinserir(env, tabela, linha) {
+  const cols = COLUNAS[tabela].filter((c) => linha[c] !== undefined);
+  return env.DB.prepare(`INSERT INTO ${tabela} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((c) => linha[c]));
+}
+
+async function desfazer(env, eu, id) {
+  const d = await env.DB.prepare("SELECT * FROM desfazer WHERE id = ? AND pessoa_id = ? AND criado_em >= datetime('now', '-1 day')").bind(id, eu.id).first();
+  if (!d) throw new Erro(404, 'Não dá mais para desfazer');
+  const x = JSON.parse(d.dados);
+  if (x.compra) {
+    const meta = await env.DB.prepare('SELECT id FROM metas WHERE id = ?').bind(x.compra.meta_id).first();
+    if (!meta) throw new Erro(409, 'A meta desta compra não existe mais');
+  }
+  const stmts = (x.movimentos || []).filter(Boolean).map((m) => reinserir(env, 'movimentos', m));
+  if (x.compra) stmts.push(reinserir(env, 'compras', x.compra));
+  stmts.push(env.DB.prepare('DELETE FROM desfazer WHERE id = ?').bind(id));
+  try {
+    await env.DB.batch(stmts);
+  } catch (e) {
+    console.error('desfazer', e);
+    throw new Erro(409, 'Não deu para desfazer');
+  }
+  return json({ ok: true });
+}
+
+/* ------------------------------------------------------------------ foto da meta */
+// Foto de capa (o app já manda reduzida, ~200 KB). Fica no banco em base64 e só sai para quem está logado.
+
+const FOTO_MAX = 1_200_000;
+
+function tipoImagem(b) {
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b.length > 12 && String.fromCharCode(...b.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...b.subarray(8, 12)) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+function paraBase64(b) {
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function deBase64(t) {
+  const s = atob(t);
+  const b = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+  return b;
+}
+
+async function lerFoto(env, metaId) {
+  const f = await env.DB.prepare('SELECT tipo, dados FROM fotos_meta WHERE meta_id = ?').bind(metaId).first();
+  if (!f) throw new Erro(404, 'Meta sem foto');
+  return new Response(deBase64(f.dados), { headers: { 'Content-Type': f.tipo, 'Cache-Control': 'private, no-store', ...cors() } });
+}
+
+async function salvarFoto(req, env, eu, metaId) {
+  await metaPermitida(env, eu, metaId);
+  const b = new Uint8Array(await req.arrayBuffer());
+  if (!b.length) throw new Erro(400, 'Foto vazia');
+  if (b.length > FOTO_MAX) throw new Erro(413, 'Foto grande demais (máximo 1,2 MB)');
+  const tipo = tipoImagem(b);
+  if (!tipo) throw new Erro(400, 'Formato de foto não aceito (use JPEG, PNG ou WebP)');
+  const r = await env.DB.prepare(
+    "INSERT INTO fotos_meta (meta_id, tipo, dados, atualizado_em) VALUES (?, ?, ?, datetime('now')) " +
+      'ON CONFLICT(meta_id) DO UPDATE SET tipo = excluded.tipo, dados = excluded.dados, atualizado_em = excluded.atualizado_em RETURNING atualizado_em',
+  ).bind(metaId, tipo, paraBase64(b)).first();
+  return json({ ok: true, versao: r.atualizado_em });
+}
+
+async function apagarFoto(env, eu, metaId) {
+  await metaPermitida(env, eu, metaId);
+  await env.DB.prepare('DELETE FROM fotos_meta WHERE meta_id = ?').bind(metaId).run();
+  return json({ ok: true });
+}
+
+/* ------------------------------------------------------------------ desafios do mês */
+// Um desafio do casal por mês (ou mais), como "um mês sem delivery". Ao concluir, o que economizaram pode virar aporte.
+
+function lerMes(v) {
+  const s = String(v || '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(s)) throw new Erro(400, 'Mês inválido (use AAAA-MM)');
+  return s;
+}
+
+async function criarDesafio(req, env, eu) {
+  const b = await corpo(req);
+  const titulo = texto(b.titulo, 2, 60, 'desafio');
+  const hoje = hojeBR().slice(0, 7);
+  const mes = b.mes === undefined ? hoje : lerMes(b.mes);
+  if (mes < hoje) throw new Erro(400, 'O desafio precisa ser deste mês ou de um mês que vem');
+  const estimativa = b.estimativa_centavos == null ? null : inteiro(b.estimativa_centavos, 0, 100_000_000_00, 'estimativa');
+  const r = await env.DB.prepare('INSERT INTO desafios (mes, titulo, estimativa_centavos, criado_por) VALUES (?, ?, ?, ?) RETURNING id')
+    .bind(mes, titulo, estimativa, eu.id).first();
+  return json({ id: r.id }, 201);
+}
+
+async function atualizarDesafio(req, env, eu, id) {
+  const atual = await env.DB.prepare('SELECT * FROM desafios WHERE id = ?').bind(id).first();
+  if (!atual) throw new Erro(404, 'Desafio não encontrado');
+  const b = await corpo(req);
+  const status = b.status === undefined ? atual.status : ['ativo', 'feito', 'nao_deu'].includes(b.status) ? b.status : null;
+  if (!status) throw new Erro(400, 'Situação inválida');
+  const titulo = b.titulo === undefined ? atual.titulo : texto(b.titulo, 2, 60, 'desafio');
+  const estimativa = b.estimativa_centavos === undefined ? atual.estimativa_centavos
+    : b.estimativa_centavos === null ? null : inteiro(b.estimativa_centavos, 0, 100_000_000_00, 'estimativa');
+  const economia = b.economia_centavos === undefined ? atual.economia_centavos
+    : b.economia_centavos === null ? null : inteiro(b.economia_centavos, 0, 100_000_000_00, 'economia');
+  // a economia vira aporte de quem concluiu (um só por desafio)
+  let aporte = atual.aporte_id;
+  if (b.aportar && status === 'feito' && !aporte) {
+    if (!economia) throw new Erro(400, 'Informe quanto economizaram para virar aporte');
+    const data = b.data === undefined ? hojeBR() : dataValida(b.data);
+    if (data > hojeBR()) throw new Erro(400, 'A data não pode ser no futuro');
+    const m = await env.DB.prepare("INSERT INTO movimentos (pessoa_id, ativo, data, tipo, valor_centavos, origem, obs) VALUES (?, 'TESOURO_RESERVA', ?, 'aporte', ?, 'manual', ?) RETURNING id")
+      .bind(eu.id, data, economia, ('Desafio: ' + titulo).slice(0, 200)).first();
+    aporte = m.id;
+  }
+  const concluido = status === 'ativo' ? null : atual.concluido_em || new Date().toISOString().slice(0, 19).replace('T', ' ');
+  await env.DB.prepare('UPDATE desafios SET titulo = ?, estimativa_centavos = ?, status = ?, economia_centavos = ?, aporte_id = ?, concluido_em = ? WHERE id = ?')
+    .bind(titulo, estimativa, status, economia, aporte, concluido, id).run();
+  return json({ ok: true, aporte_id: aporte });
+}
+
+async function apagarDesafio(env, eu, id) {
+  // o aporte que saiu do desafio continua: é dinheiro de verdade no fundo
+  await env.DB.prepare('DELETE FROM desafios WHERE id = ?').bind(id).run();
   return json({ ok: true });
 }
 
@@ -612,31 +821,43 @@ async function listarAcessos(env) {
 
 /* ------------------------------------------------------------------ Selic */
 
-// Baixa a Selic diária (série 11, % ao dia) a partir do último dia salvo.
+// Baixa a Selic diária (série 11, % ao dia) do Banco Central: os dias novos e os que ficaram estimados.
+// Dia estimado (estimada = 1) é o que a fonte reserva preencheu; quando o número real chega, ele troca o estimado.
 async function atualizarSelic(env) {
-  const ultima = await env.DB.prepare('SELECT MAX(data) AS d FROM selic').first();
-  const inicio = ultima?.d ? somarDias(ultima.d, 1) : SELIC_INICIO;
+  const s = await env.DB.prepare('SELECT MAX(data) AS ultima, MIN(CASE WHEN estimada = 1 THEN data END) AS estimada FROM selic').first();
   const fim = hojeBR();
+  const novos = s?.ultima ? somarDias(s.ultima, 1) : SELIC_INICIO; // primeiro dia ainda sem taxa
+  const inicio = s?.estimada && s.estimada < novos ? s.estimada : novos; // os estimados voltam a ser pedidos
   if (inicio > fim) return 0;
   const br = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
   const url = `https://api.bcb.gov.br/dados/serie/bcdata.sgs.11/dados?formato=json&dataInicial=${br(inicio)}&dataFinal=${br(fim)}`;
   const r = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'fundo-do-casal/1.0' } }).catch(() => null);
-  if (r?.status === 404) return 0; // sem dias úteis novos no intervalo
-  // O Banco Central costuma recusar pedidos vindos da Cloudflare (403): usa a Selic atual da BrasilAPI.
-  if (!r?.ok) return selicReserva(env, inicio, fim, r ? r.status : 'sem resposta');
-  const lista = await r.json();
-  if (!Array.isArray(lista) || !lista.length) return 0;
-  const stmts = lista.map((x) => {
+  // 404: nenhum dia do intervalo publicado ainda. O Banco Central também costuma recusar a Cloudflare (403).
+  // Nos dois casos, os dias que faltam ficam com a Selic atual da BrasilAPI, marcados como estimados.
+  if (!r?.ok) return selicReserva(env, novos, fim, r ? r.status : 'sem resposta');
+  const lista = await r.json().catch(() => null);
+  const reais = (Array.isArray(lista) ? lista : []).map((x) => {
     const [d, mm, a] = String(x.data).split('/');
-    return env.DB.prepare('INSERT OR REPLACE INTO selic (data, taxa) VALUES (?, ?)').bind(`${a}-${mm}-${d}`, parseFloat(x.valor));
-  });
+    return { data: `${a}-${mm}-${d}`, taxa: parseFloat(x.valor) };
+  }).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.data) && x.taxa > 0 && x.taxa < 1);
+  if (!reais.length) return selicReserva(env, novos, fim, 'resposta vazia');
+  const ultimoReal = reais[reais.length - 1].data;
+  const stmts = reais.map((x) => env.DB.prepare('INSERT OR REPLACE INTO selic (data, taxa, estimada) VALUES (?, ?, 0)').bind(x.data, x.taxa));
+  // dia estimado que o Banco Central não tem é feriado: sai da conta
+  stmts.push(env.DB.prepare('DELETE FROM selic WHERE estimada = 1 AND data >= ? AND data <= ?').bind(inicio, ultimoReal));
   await env.DB.batch(stmts);
-  return stmts.length;
+  // depois do último dia publicado: estimados, até o número real sair
+  const resto = ultimoReal < fim ? await selicReserva(env, somarDias(ultimoReal, 1), fim, 'ainda não publicado') : 0;
+  return reais.length + resto;
 }
 
-/** Fonte reserva: a Selic atual (% ao ano) vira taxa diária, repetida nos dias úteis que faltam.
+/** Fonte reserva: a Selic atual (% ao ano) vira taxa diária, repetida nos dias úteis que faltam (sem fim de semana
+ *  nem feriado), marcados como estimados até o número real chegar (selic_historico.ps1 ou a próxima busca).
  *  A Selic só muda nas reuniões do Copom, então repetir a taxa do dia é quase sempre exato. */
 async function selicReserva(env, inicio, fim, motivo) {
+  const dias = [];
+  for (let d = inicio; d <= fim; d = somarDias(d, 1)) if (diaUtil(d)) dias.push(d);
+  if (!dias.length) return 0; // só fim de semana ou feriado: não há o que estimar
   const ultima = await env.DB.prepare('SELECT taxa FROM selic ORDER BY data DESC LIMIT 1').first();
   let diaria = ultima?.taxa;
   try {
@@ -646,13 +867,38 @@ async function selicReserva(env, inicio, fim, motivo) {
   } catch { /* fica com a última taxa guardada */ }
   // sem nenhuma taxa e sem histórico, não inventa: o histórico precisa vir do Banco Central
   if (!diaria || !ultima) throw new Error(`Banco Central respondeu ${motivo} e não há histórico da Selic`);
-  const stmts = [];
-  for (let d = inicio; d <= fim; d = somarDias(d, 1)) {
-    const dia = new Date(d + 'T12:00:00Z').getUTCDay();
-    if (dia !== 0 && dia !== 6) stmts.push(env.DB.prepare('INSERT OR IGNORE INTO selic (data, taxa) VALUES (?, ?)').bind(d, diaria));
+  await env.DB.batch(dias.map((d) => env.DB.prepare('INSERT OR IGNORE INTO selic (data, taxa, estimada) VALUES (?, ?, 1)').bind(d, diaria)));
+  return dias.length;
+}
+
+/** Domingo de Páscoa do ano (algoritmo de Meeus/Jones/Butcher), AAAA-MM-DD. */
+function pascoa(ano) {
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const x = h + l - 7 * m + 114;
+  return `${ano}-${String(Math.floor(x / 31)).padStart(2, '0')}-${String((x % 31) + 1).padStart(2, '0')}`;
+}
+
+const FERIADOS_FIXOS = ['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25'];
+const feriadosDoAno = new Map();
+
+/** Feriados nacionais em que os bancos não abrem (calendário da ANBIMA): não têm Selic.
+ *  Os de data fixa, Carnaval, Sexta-feira Santa e Corpus Christi. O app usa a mesma lista (business_days.dart). */
+function feriados(ano) {
+  let f = feriadosDoAno.get(ano);
+  if (!f) {
+    const p = pascoa(ano);
+    f = new Set([...FERIADOS_FIXOS.map((md) => `${ano}-${md}`), somarDias(p, -48), somarDias(p, -47), somarDias(p, -2), somarDias(p, 60)]);
+    feriadosDoAno.set(ano, f);
   }
-  if (stmts.length) await env.DB.batch(stmts);
-  return stmts.length;
+  return f;
+}
+
+function diaUtil(d) {
+  const dia = new Date(d + 'T12:00:00Z').getUTCDay();
+  return dia !== 0 && dia !== 6 && !feriados(+d.slice(0, 4)).has(d);
 }
 
 /* ------------------------------------------------------------------ inflação */
@@ -865,6 +1111,145 @@ async function cotacoes(env) {
     };
   }).filter(Boolean);
   return json({ atualizado_em: new Date(Math.max(0, ...atuais.results.map((x) => x.buscado_em))).toISOString(), moedas });
+}
+
+/* ------------------------------------------------------------------ divisão do fundo entre as metas */
+// Por ordem (a primeira meta enche antes da próxima) ou por porcentagem do fundo. A conta é feita no app.
+
+async function salvarDivisao(req, env) {
+  const b = await corpo(req);
+  const modo = ['ordem', 'porcentagem'].includes(b.modo) ? b.modo : null;
+  if (!modo) throw new Erro(400, 'Modo inválido');
+  const ordem = Array.isArray(b.ordem) ? b.ordem.slice(0, 100).map((x) => inteiro(x, 1, Number.MAX_SAFE_INTEGER, 'meta')) : [];
+  const pct = {};
+  if (b.pct && typeof b.pct === 'object' && !Array.isArray(b.pct)) {
+    for (const [k, v] of Object.entries(b.pct).slice(0, 100)) pct[inteiro(k, 1, Number.MAX_SAFE_INTEGER, 'meta')] = numero(v, 0, 100, 'porcentagem');
+  }
+  if (Object.values(pct).reduce((a, x) => a + x, 0) > 100.001) throw new Erro(400, 'As porcentagens passam de 100%');
+  const valor = JSON.stringify({ modo, ordem, pct });
+  await env.DB.prepare('INSERT INTO config (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor')
+    .bind('divisao_metas', valor).run();
+  return json({ ok: true });
+}
+
+/* ------------------------------------------------------------------ aporte programado */
+// Quem deixou a compra mensal programada no banco: no dia, o servidor registra o aporte sozinho,
+// "a confirmar". Um toque confirma (ou apaga, se não saiu); importar o extrato da B3 também confirma.
+
+async function salvarProgramado(req, env, eu) {
+  const b = await corpo(req);
+  const valor = inteiro(b.valor_centavos, 100, 100_000_00, 'valor');
+  const dia = inteiro(b.dia, 1, 28, 'dia');
+  // ligar agora não registra meses passados; mudar o valor ou o dia não registra o mesmo mês de novo
+  await env.DB.prepare(`INSERT INTO programados (pessoa_id, valor_centavos, dia, desde) VALUES (?, ?, ?, ?)
+      ON CONFLICT(pessoa_id) DO UPDATE SET valor_centavos = excluded.valor_centavos, dia = excluded.dia`)
+    .bind(eu.id, valor, dia, hojeBR()).run();
+  await registrarProgramados(env);
+  return json({ ok: true });
+}
+
+async function apagarProgramado(env, eu) {
+  await env.DB.prepare('DELETE FROM programados WHERE pessoa_id = ?').bind(eu.id).run();
+  return json({ ok: true });
+}
+
+async function confirmarProgramado(env, eu, id) {
+  await doDono(env, eu, id);
+  await env.DB.prepare("UPDATE movimentos SET origem = 'programado_ok', atualizado_em = datetime('now') WHERE id = ? AND origem = 'programado'").bind(id).run();
+  return json({ ok: true });
+}
+
+/** Registra o aporte programado do mês (e o do mês passado, se o agendamento falhou) de quem já chegou no dia. */
+async function registrarProgramados(env) {
+  const hoje = hojeBR();
+  const lista = (await env.DB.prepare('SELECT * FROM programados').all()).results;
+  for (const p of lista) {
+    for (const ym of [mesAnterior(hoje.slice(0, 7)), hoje.slice(0, 7)]) {
+      const data = `${ym}-${String(p.dia).padStart(2, '0')}`;
+      if (data > hoje || data < p.desde || (p.ultimo_mes && p.ultimo_mes >= ym)) continue;
+      // marca o mês antes de registrar: o app e o agendamento ao mesmo tempo não registram duas vezes
+      const r = await env.DB.prepare('UPDATE programados SET ultimo_mes = ? WHERE pessoa_id = ? AND (ultimo_mes IS NULL OR ultimo_mes < ?)')
+        .bind(ym, p.pessoa_id, ym).run();
+      if (!r.meta?.changes) continue;
+      p.ultimo_mes = ym;
+      // a pessoa já registrou esse aporte (ou disse que o mês não deu): não duplica
+      const ja = await env.DB.prepare(`SELECT 1 FROM movimentos WHERE pessoa_id = ? AND substr(data, 1, 7) = ?
+          AND (tipo = 'pulo' OR (tipo = 'aporte' AND valor_centavos = ?)) LIMIT 1`).bind(p.pessoa_id, ym, p.valor_centavos).first();
+      if (ja) continue;
+      await env.DB.prepare("INSERT INTO movimentos (pessoa_id, ativo, data, tipo, valor_centavos, origem, obs) VALUES (?, 'TESOURO_RESERVA', ?, 'aporte', ?, 'programado', 'Compra programada')")
+        .bind(p.pessoa_id, data, p.valor_centavos).run();
+    }
+  }
+}
+
+function mesAnterior(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+/* ------------------------------------------------------------------ cartela da viagem */
+// Casas de R$ 5 a R$ 50 que somam um extra; cada aporte extra risca uma casa do mesmo valor.
+
+async function criarCartela(req, env, eu) {
+  const b = await corpo(req);
+  if (!Array.isArray(b.valores) || b.valores.length < 2 || b.valores.length > 80) throw new Erro(400, 'A cartela precisa ter de 2 a 80 casas');
+  const valores = b.valores.map((v) => inteiro(v, 100, 100_000, 'valor da casa'));
+  const meta = b.meta_id == null ? null : (await metaPermitida(env, eu, inteiro(b.meta_id, 1, Number.MAX_SAFE_INTEGER, 'meta'))).id;
+  const r = await env.DB.prepare('INSERT INTO cartelas (meta_id, valores, criado_por) VALUES (?, ?, ?) RETURNING id')
+    .bind(meta, JSON.stringify(valores), eu.id).first();
+  return json({ id: r.id }, 201);
+}
+
+async function apagarCartela(env, id) {
+  // os aportes que riscaram as casas continuam; só a cartela sai
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM cartela_casas WHERE cartela_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM cartelas WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true });
+}
+
+async function riscarCasa(req, env, eu, cartelaId, casa) {
+  const c = await env.DB.prepare('SELECT valores FROM cartelas WHERE id = ?').bind(cartelaId).first();
+  if (!c) throw new Erro(404, 'Cartela não encontrada');
+  const valor = JSON.parse(c.valores)[casa];
+  if (!valor) throw new Erro(404, 'Casa não encontrada');
+  const b = await corpo(req);
+  // casa riscada por um aporte que foi apagado volta a ficar livre
+  await env.DB.prepare('DELETE FROM cartela_casas WHERE cartela_id = ? AND casa = ? AND movimento_id NOT IN (SELECT id FROM movimentos)')
+    .bind(cartelaId, casa).run();
+  const ocupada = await env.DB.prepare('SELECT 1 FROM cartela_casas WHERE cartela_id = ? AND casa = ?').bind(cartelaId, casa).first();
+  if (ocupada) throw new Erro(409, 'Essa casa já foi riscada');
+  if (b.movimento_id != null) {
+    // aporte que já foi registrado: precisa ser de quem risca e ter o valor da casa
+    const movId = inteiro(b.movimento_id, 1, Number.MAX_SAFE_INTEGER, 'movimento');
+    const mov = await env.DB.prepare('SELECT pessoa_id, tipo, valor_centavos FROM movimentos WHERE id = ?').bind(movId).first();
+    if (!mov || mov.tipo !== 'aporte') throw new Erro(404, 'Aporte não encontrado');
+    if (mov.pessoa_id !== eu.id) throw new Erro(403, 'Só quem aportou pode riscar com esse aporte');
+    if (mov.valor_centavos !== valor) throw new Erro(409, 'O aporte não tem o valor da casa');
+    const usado = await env.DB.prepare('SELECT 1 FROM cartela_casas c JOIN movimentos m ON m.id = c.movimento_id WHERE c.movimento_id = ?').bind(movId).first();
+    if (usado) throw new Erro(409, 'Esse aporte já riscou uma casa');
+    await env.DB.prepare('INSERT INTO cartela_casas (cartela_id, casa, movimento_id, pessoa_id) VALUES (?, ?, ?, ?)').bind(cartelaId, casa, movId, eu.id).run();
+    return json({ ok: true, movimento_id: movId }, 201);
+  }
+  // registra o aporte do valor da casa, com a data de hoje, e risca a casa junto (tudo ou nada)
+  try {
+    const r = await env.DB.batch([
+      env.DB.prepare("INSERT INTO movimentos (pessoa_id, ativo, data, tipo, valor_centavos, origem, obs) VALUES (?, 'TESOURO_RESERVA', ?, 'aporte', ?, 'manual', 'Cartela da viagem') RETURNING id")
+        .bind(eu.id, hojeBR(), valor),
+      env.DB.prepare('INSERT INTO cartela_casas (cartela_id, casa, movimento_id, pessoa_id) VALUES (?, ?, last_insert_rowid(), ?)').bind(cartelaId, casa, eu.id),
+    ]);
+    return json({ ok: true, movimento_id: r[0].results[0].id }, 201);
+  } catch (e) {
+    console.error('cartela', e);
+    throw new Erro(409, 'Essa casa já foi riscada');
+  }
+}
+
+async function desmarcarCasa(env, cartelaId, casa) {
+  // só tira o risco: o aporte continua registrado
+  await env.DB.prepare('DELETE FROM cartela_casas WHERE cartela_id = ? AND casa = ?').bind(cartelaId, casa).run();
+  return json({ ok: true });
 }
 
 /* ------------------------------------------------------------------ util */

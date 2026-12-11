@@ -1,6 +1,7 @@
 // Viagem: o que já foi comprado, o que falta, parcelas, prazos e quem pagou o quê.
 
 import 'calc.dart';
+import 'destination.dart';
 import 'model.dart';
 import 'state.dart';
 
@@ -78,11 +79,7 @@ class TripStatus {
   double get fromFundBrl => purchases.where((p) => p.fromFund).fold(0.0, (a, p) => a + p.brl);
 
   /// Data da viagem: a da ida, ou o último dia do mês do prazo.
-  String get tripDay {
-    if (goal.tripDate != null) return goal.tripDate!;
-    final y = int.parse(goal.deadline.substring(0, 4)), m = int.parse(goal.deadline.substring(5, 7));
-    return isoDate(DateTime.utc(y, m + 1, 0));
-  }
+  String get tripDay => tripStart(goal);
 
   int get daysLeft => daysBetween(s.data!.today, tripDay);
 

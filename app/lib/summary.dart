@@ -67,6 +67,7 @@ MonthSummary monthSummary(AppState s, String ym) {
   for (final g in d.goals) {
     final target = s.goalTargetBrl(g);
     if (target <= 0) continue;
+    if (g.createdOn.length >= 7 && g.createdOn.substring(0, 7).compareTo(ym) > 0) continue; // meta criada depois desse mês
     double at(String date) => (s.goalValueAt(g, date) / target).clamp(0, 1).toDouble();
     goals.add(GoalMonth(g, at(startDate), at(endDate)));
   }

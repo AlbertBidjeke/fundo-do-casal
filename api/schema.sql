@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS pessoas (
   email TEXT NOT NULL UNIQUE,               -- identificador interno (ex.: "albert"), não precisa ser e-mail
   nome TEXT NOT NULL,
   foto TEXT,
-  dia_lembrete INTEGER NOT NULL DEFAULT 5,
+  dia_lembrete INTEGER NOT NULL DEFAULT 5,  -- 1 a 28: dia fixo; 101 a 105: 1º a 5º dia útil; 199: último dia útil
   lembrete_ativo INTEGER NOT NULL DEFAULT 1,
   valores_rapidos TEXT NOT NULL DEFAULT '[10000,15000,20000]',
   criado_em TEXT NOT NULL DEFAULT (datetime('now'))
@@ -108,6 +108,67 @@ CREATE TABLE IF NOT EXISTS compras (
 );
 CREATE INDEX IF NOT EXISTS idx_compras_meta ON compras(meta_id);
 
+-- O que foi apagado há pouco (aporte, saque ou compra), para o "Desfazer" do app.
+-- O servidor guarda as linhas apagadas por 1 dia e as devolve iguais; a tarefa diária limpa o resto.
+CREATE TABLE IF NOT EXISTS desfazer (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pessoa_id INTEGER NOT NULL,               -- quem apagou (só essa pessoa pode desfazer)
+  tipo TEXT NOT NULL,                       -- movimento | compra
+  dados TEXT NOT NULL,                      -- as linhas apagadas (JSON)
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Foto de capa de cada meta (o app manda reduzida). Guardada em base64; só sai para quem está logado.
+CREATE TABLE IF NOT EXISTS fotos_meta (
+  meta_id INTEGER PRIMARY KEY,
+  tipo TEXT NOT NULL,                       -- image/jpeg | image/png | image/webp
+  dados TEXT NOT NULL,                      -- a imagem em base64
+  atualizado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Desafios do mês do casal (ex.: "um mês sem delivery"). O que economizaram pode virar aporte.
+CREATE TABLE IF NOT EXISTS desafios (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  mes TEXT NOT NULL,                        -- AAAA-MM
+  titulo TEXT NOT NULL,
+  estimativa_centavos INTEGER,              -- quanto esperam economizar (opcional)
+  status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'feito', 'nao_deu')),
+  economia_centavos INTEGER,                -- quanto economizaram de verdade
+  aporte_id INTEGER,                        -- aporte criado com a economia (opcional)
+  criado_por INTEGER,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  concluido_em TEXT
+);
+
+-- Aporte programado: quem deixou a compra mensal programada no banco. No dia, o servidor registra o aporte
+-- sozinho (origem 'programado', "a confirmar") até a pessoa conferir no banco ou importar o extrato.
+CREATE TABLE IF NOT EXISTS programados (
+  pessoa_id INTEGER PRIMARY KEY,
+  valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
+  dia INTEGER NOT NULL CHECK (dia BETWEEN 1 AND 28),
+  desde TEXT NOT NULL,                      -- AAAA-MM-DD: não registra meses antes de ligar
+  ultimo_mes TEXT,                          -- AAAA-MM do último mês já registrado (não registra de novo, nem se apagarem)
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Cartela da viagem: casas com valores (centavos, JSON) que somam um extra. Cada aporte extra risca uma casa do mesmo valor.
+CREATE TABLE IF NOT EXISTS cartelas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  meta_id INTEGER,                          -- meta que a cartela ajuda (opcional)
+  valores TEXT NOT NULL,
+  criado_por INTEGER,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- Casa riscada e o aporte que a riscou: se o aporte for apagado, a casa fica livre de novo (e volta se ele for desfeito).
+CREATE TABLE IF NOT EXISTS cartela_casas (
+  cartela_id INTEGER NOT NULL,
+  casa INTEGER NOT NULL,                    -- posição na cartela (0, 1, 2...)
+  movimento_id INTEGER NOT NULL,
+  pessoa_id INTEGER NOT NULL,
+  marcado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (cartela_id, casa)
+);
+
 -- Cotações em reais (quanto vale 1 unidade da moeda), uma por dia, para a média histórica.
 CREATE TABLE IF NOT EXISTS cotacoes (
   moeda TEXT NOT NULL,
@@ -126,9 +187,12 @@ CREATE TABLE IF NOT EXISTS cotacao_atual (
 );
 
 -- Selic diária (% ao dia), série 11 do Banco Central. Preenchida pela tarefa agendada.
+-- O Banco Central recusa a Cloudflare: o servidor estima os dias novos com a Selic atual (BrasilAPI), sem fim de
+-- semana nem feriado, e o selic_historico.ps1 (rodado pelo publicar.ps1) troca pelo número real.
 CREATE TABLE IF NOT EXISTS selic (
   data TEXT PRIMARY KEY,                    -- AAAA-MM-DD (dia útil)
-  taxa REAL NOT NULL
+  taxa REAL NOT NULL,
+  estimada INTEGER NOT NULL DEFAULT 0       -- 1 = estimada, ainda sem o número do Banco Central
 );
 
 -- IPCA mensal do IBGE (variação % no mês), para comparar o rendimento com a inflação.
@@ -138,7 +202,7 @@ CREATE TABLE IF NOT EXISTS ipca (
   variacao REAL NOT NULL                    -- % no mês (0.33 = 0,33%)
 );
 
--- Regras do fundo do casal (chave/valor).
+-- Regras do fundo do casal (chave/valor). 'divisao_metas': como o fundo se divide entre as metas (JSON do app).
 CREATE TABLE IF NOT EXISTS config (
   chave TEXT PRIMARY KEY,
   valor TEXT NOT NULL

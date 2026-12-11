@@ -5,4 +5,6 @@
     <string name="atalho_aporte">Registrar aporte</string>
     <string name="atalho_moeda_curto">Moeda</string>
     <string name="atalho_moeda">Registrar compra de moeda</string>
+    <string name="atalho_conversor_curto">Conversor</string>
+    <string name="atalho_conversor">Conversor de moedas</string>
 </resources>

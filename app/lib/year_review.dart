@@ -184,12 +184,12 @@ YearReview yearReview(AppState s, int year) {
   final forecasts = <GoalForecast>[];
   final thisYear = int.parse(d.today.substring(0, 4));
   if ((year == thisYear || (year == thisYear - 1 && d.today.substring(5, 7) == '01')) && monthsElapsed > 0) {
+    // no ritmo do ano, cada meta com a sua parte do fundo (a divisão escolhida decide quem enche primeiro)
+    final when = s.forecastGoals({for (final p in d.people) p.id: (byPerson[p.id] ?? 0) / monthsElapsed});
     for (final g in d.goals) {
       final target = s.goalTargetBrl(g);
-      final current = s.goalCurrent(g);
-      if (target <= 0 || current >= target) continue;
-      final monthly = g.isCouple ? inn / monthsElapsed : (byPerson[g.personId] ?? 0) / monthsElapsed;
-      forecasts.add(GoalForecast(g, monthsToReach(current, target, monthly, s.monthlyRate)));
+      if (target <= 0 || s.goalCurrent(g) >= target) continue;
+      forecasts.add(GoalForecast(g, when[g.id]));
     }
   }
 

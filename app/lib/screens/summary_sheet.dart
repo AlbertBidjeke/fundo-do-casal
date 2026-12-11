@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../equivalent.dart';
 import '../format.dart';
 import '../milestones.dart';
 import '../state.dart';
@@ -9,6 +10,7 @@ import '../summary.dart';
 import '../theme.dart';
 import '../trip.dart';
 import '../widgets.dart';
+import 'why_earned_sheet.dart';
 
 /* ------------------------------------------------------------ resumo do mês */
 
@@ -72,6 +74,17 @@ class _SummarySheet extends StatefulWidget {
 class _SummarySheetState extends State<_SummarySheet> {
   late String _ym = widget.month;
 
+  /// O mês em pedaços da próxima viagem: o que entrou do bolso e o que o fundo rendeu sozinho.
+  String? _tripLine(double pocket, double earnings) {
+    final rnd = math.Random(_ym.hashCode); // a mesma frase toda vez que abrir o mesmo mês
+    final a = pocket > 0 ? tripEquivalent(widget.s, pocket, random: rnd) : null;
+    final b = earnings > 0 ? tripEquivalent(widget.s, earnings, random: rnd, min: 1) : null;
+    if (a != null && b != null) return 'O que entrou do bolso paga $a. Só o rendimento já paga $b.';
+    if (a != null) return 'O que entrou do bolso paga $a.';
+    if (b != null) return 'Só o rendimento já paga $b.';
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = widget.s, d = s.data!;
@@ -122,7 +135,18 @@ class _SummarySheetState extends State<_SummarySheet> {
                 Text(money(r.earnings), style: numStyle(t.displaySmall, weight: FontWeight.w800, color: Colors.white)),
                 const SizedBox(height: 4),
                 Text('sem ninguém precisar fazer nada', style: t.bodySmall?.copyWith(color: Colors.white70)),
-                const SizedBox(height: 16),
+                // a conta do rendimento com os números do mês: dias úteis, taxa por dia, saldo e imposto
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => showWhyEarned(context, s, _ym),
+                  icon: const Icon(Icons.help_outline, size: 16),
+                  label: const Text('Por que rendeu isso?'),
+                ),
+                const SizedBox(height: 8),
                 Row(children: [
                   Expanded(child: _whiteStat(context, partial ? 'Hoje' : 'No fim do mês', money(r.end.gross))),
                   Expanded(child: _whiteStat(context, 'Entrou do bolso', money(r.fromPocket))),
@@ -149,6 +173,12 @@ class _SummarySheetState extends State<_SummarySheet> {
               const SizedBox(height: 8),
               InfoBox(Icons.local_fire_department, '${r.streak} ${r.streak == 1 ? 'mês' : 'meses seguidos'} com os dois aportando.', color: Palette.gold(context)),
             ],
+            // o mês em pedaços da próxima viagem (no modo discreto não, porque dá para adivinhar o valor)
+            if (!discreet.value)
+              if (_tripLine(r.fromPocket, r.earnings) case final line?) ...[
+                const SizedBox(height: 8),
+                InfoBox(Icons.luggage_outlined, line, color: Palette.gold(context)),
+              ],
             if (r.goals.isNotEmpty) ...[
               const SizedBox(height: 20),
               Text('Metas', style: t.titleMedium),

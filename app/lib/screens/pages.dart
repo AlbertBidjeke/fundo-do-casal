@@ -10,9 +10,13 @@ import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'aporte_sheet.dart';
+import 'cartela_card.dart';
+import 'challenges.dart';
 import 'couple_cards.dart';
 import 'goals.dart';
 import 'investments.dart';
+import 'programado_card.dart';
+import 'readjust_card.dart';
 import 'summary_sheet.dart';
 import 'year_review.dart';
 
@@ -43,8 +47,10 @@ ChartGoal? chartGoal(AppState s, {int? personId}) {
           .fold(0.0, (a, m) => a + m.amount) /
       3;
   for (final g in list) {
-    final level = s.goalTargetBrl(g) - s.purchasedBrl(g) - s.investedFor(g);
-    if (level > 0) return ChartGoal(g.name, level, g.deadline, pace, s.monthlyRate);
+    // a linha fica onde o fundo (ou o dinheiro da pessoa) precisa chegar para a parte desta meta ficar completa,
+    // contando as metas que enchem antes dela
+    final level = s.fundLevelFor(g);
+    if (level != null && level > 0) return ChartGoal(g.name, level, g.deadline, pace, s.monthlyRate);
   }
   return null;
 }
@@ -70,8 +76,10 @@ class PersonPage extends StatelessWidget {
       onRefresh: s.refresh,
       child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
         if (mine) SinceLastCard(s),
+        if (mine) PendingAportesCard(s),
         HeroCard(now, gradient: Palette.hero(idx), title: mine ? 'MINHA CARTEIRA · TESOURO RESERVA' : 'CARTEIRA DE ${person.name.toUpperCase()}'),
         if (streak > 0) StreakChip(streak, ''),
+        if (mine) ReadjustCard(s), // só em janeiro e fevereiro
         OtherInvestmentsCard(s, person),
         SectionCard(
           title: 'Evolução patrimonial',
@@ -143,6 +151,8 @@ class CouplePage extends StatelessWidget {
         ),
         if (streak > 0) StreakChip(streak, 'juntos'),
         CombinadoCard(s),
+        ChallengeCard(s),
+        CartelaCard(s),
         YearReviewTile(s),
         SummaryTile(s),
         WealthCard(s),

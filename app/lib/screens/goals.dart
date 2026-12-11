@@ -9,10 +9,12 @@ import '../deadline.dart';
 import '../format.dart';
 import '../help.dart';
 import '../model.dart';
+import '../photos.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../trip.dart';
 import '../widgets.dart';
+import 'fund_split_card.dart';
 import 'trip_page.dart';
 
 const goalIcons = <String, IconData>{
@@ -224,50 +226,89 @@ class GoalCard extends StatelessWidget {
       GoalStatus.precisaReforcar => Palette.loss(context),
     };
     final gold = Palette.gold(context);
-    final owner = g.isCouple ? 'Casal' : cap(d.person(g.personId ?? d.me.id).name);
+    final part = splitLabel(s, g);
+    final owner = [g.isCouple ? 'Casal' : cap(d.person(g.personId ?? d.me.id).name), ?part].join(' · ');
     final split = g.isCouple && d.people.length > 1;
     final view = s.viewOf(g);
     final ownView = view == g.currency || (g.currency != 'BRL' && s.rate(g.currency) == null);
     String show(double v, String code) => discreet.value && code != 'BRL' ? '$code ••••' : code == 'BRL' ? money(v) : inCurrency(v, code);
+    final hasPhoto = d.photos.containsKey(g.id);
+    // nome da meta: em cima da foto (letras brancas) ou no cartão
+    Widget titleRow({required bool onPhoto}) {
+      final fg = onPhoto ? Colors.white : null;
+      return Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: onPhoto ? Colors.white.withValues(alpha: 0.22) : gold.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(15),
+            ),
+            alignment: Alignment.center,
+            child: g.country != null
+                ? Text(flagOf(g.country!), style: const TextStyle(fontSize: 26))
+                : Icon(goalIcons[g.icon] ?? Icons.savings_outlined, color: onPhoto ? Colors.white : gold),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(g.name, style: t.titleMedium?.copyWith(color: fg)),
+                Text(owner, style: t.bodySmall?.copyWith(color: onPhoto ? Colors.white70 : Palette.muted(context))),
+              ],
+            ),
+          ),
+          HelpButton(Topic.meta, color: fg),
+          if (g.isCouple || g.personId == d.me.id)
+            IconButton(
+              icon: Icon(Icons.edit_outlined, size: 20, color: fg),
+              tooltip: 'Editar meta',
+              onPressed: () => showGoalEditor(context, s, g),
+            ),
+        ],
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
       child: Card(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 12, 20),
+        clipBehavior: Clip.antiAlias,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // foto do destino como capa, com o nome por cima
+          if (hasPhoto)
+            GoalPhotoBuilder(
+              s,
+              g.id,
+              builder: (context, photo) => Container(
+                height: 140,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: Palette.hero(2), begin: Alignment.topLeft, end: Alignment.bottomRight),
+                  image: photo == null ? null : DecorationImage(image: photo, fit: BoxFit.cover),
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.black.withValues(alpha: 0.05), Colors.black.withValues(alpha: 0.62)],
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 12, 10),
+                    child: Align(alignment: Alignment.bottomLeft, child: titleRow(onPhoto: true)),
+                  ),
+                ),
+              ),
+            ),
+          Padding(
+          padding: EdgeInsets.fromLTRB(20, hasPhoto ? 14 : 16, 12, 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(color: gold.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(15)),
-                    alignment: Alignment.center,
-                    child: g.country != null
-                        ? Text(flagOf(g.country!), style: const TextStyle(fontSize: 26))
-                        : Icon(goalIcons[g.icon] ?? Icons.savings_outlined, color: gold),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(g.name, style: t.titleMedium),
-                        Text(owner, style: t.bodySmall?.copyWith(color: Palette.muted(context))),
-                      ],
-                    ),
-                  ),
-                  const HelpButton(Topic.meta),
-                  if (g.isCouple || g.personId == d.me.id)
-                    IconButton(
-                      icon: const Icon(Icons.edit_outlined, size: 20),
-                      tooltip: 'Editar meta',
-                      onPressed: () => showGoalEditor(context, s, g),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
+              if (!hasPhoto) ...[titleRow(onPhoto: false), const SizedBox(height: 10)],
               DeadlineSeal(d.today, g, done: p.status == GoalStatus.concluida),
               const SizedBox(height: 14),
               Padding(
@@ -341,6 +382,7 @@ class GoalCard extends StatelessWidget {
             ],
           ),
         ),
+        ]),
       ),
     );
   }
@@ -364,6 +406,7 @@ class GoalsPage extends StatelessWidget {
               title: 'Nenhuma meta ainda',
               child: const Text('Crie a primeira meta do casal, por exemplo a reserva de emergência ou uma viagem.'),
             ),
+          if (visible.length > 1) FundSplitCard(s),
           for (final g in visible) GoalCard(s, g),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -491,8 +534,11 @@ class _SimulatorCardState extends State<SimulatorCard> {
     final t = Theme.of(context).textTheme;
     final i = s.monthlyRate;
     final total = _monthly.values.fold(0.0, (a, b) => a + b);
-    final baseTotal = _base.values.fold(0.0, (a, b) => a + b);
-    final goals = d.goals.where((g) => g.isCouple).toList();
+    final goals = d.goals;
+    // quando cada meta chega, cada uma com a sua parte do fundo (a divisão escolhida decide quem enche primeiro)
+    final sims = s.forecastGoals(_monthly, extra: {d.me.id: _extra});
+    final bases = s.forecastGoals(_base);
+    final fundNow = s.portfolio?.now().gross ?? 0;
     return SectionCard(
       title: 'Simulador "e se"',
       trailing: const HelpButton(Topic.simulador),
@@ -531,15 +577,19 @@ class _SimulatorCardState extends State<SimulatorCard> {
           ),
           Text('Rendimento usado: ${pct(i)} ao mês (Selic do último mês)', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
           const SizedBox(height: 16),
-          if (goals.isEmpty) const Text('Crie uma meta do casal para ver quando ela seria atingida.'),
+          if (goals.isEmpty) const Text('Crie uma meta para ver quando ela seria atingida.'),
           for (final g in goals) ...[
-            Text(g.name, style: t.titleSmall),
+            Text(g.isCouple ? g.name : '${g.name} · ${cap(d.person(g.personId!).name)}', style: t.titleSmall),
             Builder(
               builder: (_) {
-                final cur = s.goalCurrent(g);
-                final sim = monthsToReach(cur, s.goalTargetBrl(g), total, i, extra: _extra);
-                final base = monthsToReach(cur, s.goalTargetBrl(g), baseTotal, i);
-                if (sim == null) return const Text('Com esses valores, a meta não é atingida em 50 anos.');
+                final sim = sims[g.id];
+                final base = bases[g.id];
+                if (sim == null) {
+                  return const Padding(
+                    padding: EdgeInsets.only(top: 6, bottom: 12),
+                    child: Text('Com esses valores, a meta não é atingida em 50 anos.'),
+                  );
+                }
                 final when = deadlineBr(_plusMonths(d.today, sim));
                 final diff = base == null ? null : base - sim;
                 final cmp = diff == null || diff == 0
@@ -547,14 +597,15 @@ class _SimulatorCardState extends State<SimulatorCard> {
                     : diff > 0
                     ? ', ${diff == 1 ? '1 mês' : '$diff meses'} antes do ritmo atual'
                     : ', ${-diff == 1 ? '1 mês' : '${-diff} meses'} depois do ritmo atual';
-                final proj = project(cur, total, i, math.max(sim, 1), extra: _extra).last;
+                final proj = project(fundNow, total, i, math.max(sim, 1), extra: _extra).last;
                 return Padding(
                   padding: const EdgeInsets.only(top: 6, bottom: 12),
                   child: InfoBox(
                     Icons.event_available,
                     sim == 0
                         ? 'Já atingida.'
-                        : 'Chega em $when$cmp. Do bolso: ${money(proj.invested, always: true)}; rendimento: ${money(proj.total - proj.invested, always: true)}.',
+                        : 'Chega em $when$cmp. Até lá, o fundo terá ${money(proj.total, always: true)}, sendo '
+                            '${money(proj.total - proj.invested, always: true)} de rendimento.',
                     color: Palette.gain(context),
                   ),
                 );
@@ -716,8 +767,11 @@ class _GoalEditorState extends State<_GoalEditor> {
     final rate = _rate;
     if (c == null || c <= 0 || rate == null || rate <= 0) return null;
     final g = widget.g;
-    var current = s.portfolio?.now(personId: _couple ? null : (g?.personId ?? d.me.id)).gross ?? 0;
-    if (g != null) current += s.purchasedBrl(g) + s.investedFor(g);
+    // o que já conta: a parte desta meta no fundo (se ela já existe) + o que está livre no fundo, sem meta
+    final split = s.splitAt();
+    final owner = _couple ? null : (g?.personId ?? d.me.id);
+    var current = owner == null ? split.free : (split.freeByPerson[owner] ?? 0);
+    if (g != null) current += s.goalFund(g) + s.purchasedBrl(g) + s.investedFor(g);
     final target = c / 100 * rate;
     if (current >= target) return 'O que já está guardado cobre esta meta.';
     final left = math.max(0, monthsUntil(d.today, _deadline));
@@ -909,6 +963,10 @@ class _GoalEditorState extends State<_GoalEditor> {
                 selected: {_couple},
                 onSelectionChanged: (v) => setState(() => _couple = v.first),
               ),
+              if (widget.g != null) ...[
+                const SizedBox(height: 16),
+                GoalPhotoPicker(widget.s, widget.g!.id),
+              ],
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: _busy
