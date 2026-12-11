@@ -35,9 +35,10 @@ CREATE TABLE IF NOT EXISTS metas (
   nome TEXT NOT NULL,
   icone TEXT NOT NULL DEFAULT 'savings',
   alvo_centavos INTEGER NOT NULL CHECK (alvo_centavos > 0),
-  prazo TEXT NOT NULL,                      -- AAAA-MM
+  prazo TEXT NOT NULL,                      -- AAAA-MM (9999-12: meta sem prazo)
   corrigir_ipca INTEGER NOT NULL DEFAULT 0,  -- metas em reais: o valor sobe todo janeiro com a inflação (IPCA)
   ipca_desde TEXT,                          -- AAAA-MM dos preços do valor da meta (a correção conta dali em diante)
+  pausa TEXT,                               -- meta pausada (JSON): desde, ate (mês em que volta) e centavos (parte do fundo ao pausar)
   moeda TEXT NOT NULL DEFAULT 'BRL',        -- moeda do valor da meta (BRL, USD, CLP...)
   orcamento TEXT,                           -- orçamento da viagem (JSON), opcional
   ida TEXT,                                 -- data da ida da viagem (AAAA-MM-DD), opcional
@@ -237,6 +238,15 @@ CREATE TABLE IF NOT EXISTS aparelhos (
 CREATE TABLE IF NOT EXISTS tentativas (
   ip TEXT NOT NULL,
   quando TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Agenda de cada pessoa (Google Agenda e outras): um link secreto que a agenda assina, só com datas e nomes, sem valores.
+-- Só o resumo (SHA-256) do segredo fica guardado; o link inteiro aparece só no celular que o criou.
+CREATE TABLE IF NOT EXISTS agendas (
+  pessoa_id INTEGER PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  criada_em TEXT NOT NULL DEFAULT (datetime('now')),
+  buscada_em TEXT                           -- última vez que a agenda buscou (anotada no máximo uma vez por hora)
 );
 
 -- Registro de acessos (quem, quando, de qual aparelho).

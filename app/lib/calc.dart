@@ -187,6 +187,27 @@ class Portfolio {
 
   Snapshot now({int? personId}) => snapshot(today, personId: personId);
 
+  /// Imposto (IR + IOF) de sacar [gross] reais em [date] (hoje, se omitido) do dinheiro de [personId]: sai das
+  /// parcelas mais antigas primeiro, como nos saques registrados. O que passa do que a pessoa tem não conta.
+  double withdrawTax(double gross, {required int personId, String? date}) {
+    final at = date ?? today;
+    var left = gross, tax = 0.0;
+    for (final l in _lotsAt(at, personId: personId)) {
+      if (left <= 1e-9) break;
+      if (l.remaining <= 0) continue;
+      final base = l.principal * l.remaining;
+      final value = base * selic.factor(l.date, at);
+      if (value <= 0) continue;
+      final share = math.min(1.0, left / value);
+      final earn = math.max(0.0, value - base) * share;
+      final days = daysBetween(l.date, at);
+      final iof = earn * iofRate(days);
+      tax += iof + (earn - iof) * irRate(days);
+      left -= value * share;
+    }
+    return tax;
+  }
+
   /// Evolução mês a mês: um ponto no fim de cada mês, do primeiro aporte até hoje.
   List<Snapshot> monthly({int? personId}) {
     final mine = movements.where((m) => personId == null || m.personId == personId).toList();
@@ -294,7 +315,7 @@ class Portfolio {
 
 /* ------------------------------------------------------------------ metas */
 
-enum GoalStatus { noRitmo, umPoucoAtras, precisaReforcar, concluida }
+enum GoalStatus { noRitmo, umPoucoAtras, precisaReforcar, concluida, pausada, semPrazo }
 
 class GoalProgress {
   final double current;
@@ -327,18 +348,26 @@ double monthlyContribution(double current, double target, int n, double i) {
   return need * i / (grow - 1);
 }
 
+/// [deadline] null: meta sem prazo. [pausedUntil]: a meta está pausada e volta nesse mês (AAAA-MM); o quanto por mês
+/// é o que ela vai pedir quando voltar, do mês da volta até o prazo.
 GoalProgress goalProgress({
   required double current,
   required double target,
-  required String deadline,
+  required String? deadline,
   required String createdOn,
   required double valueAtCreation,
   required String today,
   required double monthlyRate,
+  String? pausedUntil,
 }) {
+  if (current >= target) return GoalProgress(current, target, deadline == null ? 0 : math.max(0, monthsUntil(today, deadline)), 0, GoalStatus.concluida);
+  if (pausedUntil != null) {
+    final left = deadline == null ? 0 : math.max(0, monthsUntil('$pausedUntil-01', deadline) + 1);
+    return GoalProgress(current, target, left, deadline == null ? 0 : monthlyContribution(current, target, left, monthlyRate), GoalStatus.pausada);
+  }
+  if (deadline == null) return GoalProgress(current, target, 0, 0, GoalStatus.semPrazo);
   final left = math.max(0, monthsUntil(today, deadline));
   final needed = monthlyContribution(current, target, left, monthlyRate);
-  if (current >= target) return GoalProgress(current, target, left, 0, GoalStatus.concluida);
   final total = math.max(1, monthsUntil(createdOn, deadline));
   final elapsed = math.min(total, math.max(0, monthsUntil(createdOn, today)));
   final planned = valueAtCreation + (target - valueAtCreation) * elapsed / total;

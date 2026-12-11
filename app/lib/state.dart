@@ -11,6 +11,7 @@ import 'calc.dart';
 import 'currency.dart';
 import 'destination.dart';
 import 'fund_split.dart';
+import 'home_widget.dart';
 import 'inflation.dart';
 import 'investments.dart';
 import 'model.dart';
@@ -33,6 +34,15 @@ String? lastDoneMonth(AppData d) {
 }
 
 /// Estado do app: dados do servidor + cálculos prontos para as telas.
+/// Prévia de um saque: quanto sai do fundo, o imposto, quanto a pessoa tem e as metas que atrasam
+/// (id → meses até chegar antes e depois; null: mais de 50 anos).
+class WithdrawPreview {
+  final double gross, tax, available;
+  final Map<int, (int?, int?)> delays;
+  const WithdrawPreview(this.gross, this.tax, this.available, this.delays);
+  double get net => gross - tax;
+}
+
 class AppState extends ChangeNotifier {
   final api = Api();
   AppData? data;
@@ -56,6 +66,7 @@ class AppState extends ChangeNotifier {
       selic = SelicIndex(d.selic);
       portfolio = Portfolio(d.movements, selic!, d.today);
       _splits.clear();
+      _paceForecast = null;
       investments = Investments(d.investments, d.invMoves, d.selic, selic!, d.today, rate);
       yearChangeVsUsd
         ..clear()
@@ -64,7 +75,9 @@ class AppState extends ChangeNotifier {
       updateDestination(d); // cores do destino perto da viagem
       await Native.setReminder(on: d.me.reminderOn, day: d.me.reminderDay, doneMonth: lastDoneMonth(d), dates: reminderDates(d.today, d.me.reminderDay));
       await Native.setSummary(on: (await SharedPreferences.getInstance()).getBool(summaryPrefKey) ?? true);
-      await Native.setDeadlines(nativeDeadlines(d));
+      // vencimento só do que ainda tem dinheiro (resgatado antes, sem aviso)
+      await Native.setDeadlines(nativeDeadlines(d, open: (i) => (investments?.valueAt(i, d.today).gross ?? 0) > 0.005));
+      await Native.setWidget(homeWidgetData(this)); // contagem da viagem e % da meta, sem valores
     } on ApiError catch (e) {
       if (e.unauthorized) {
         await logout(revoke: false);
@@ -84,9 +97,11 @@ class AppState extends ChangeNotifier {
     await Native.setReminder(on: false, day: 1);
     await Native.setSummary(on: false);
     await Native.setDeadlines(const []);
+    await Native.setWidget(const {});
     data = null;
     portfolio = null;
     _splits.clear();
+    _paceForecast = null;
     investments = null;
     sinceLast = null;
     loggedOut = true;
@@ -126,7 +141,15 @@ class AppState extends ChangeNotifier {
     return [
       for (final g in d.goals)
         if (today || g.createdOn.isEmpty || g.createdOn.compareTo(date) <= 0)
-          SplitGoal(g.id, g.personId, g.deadline, math.max(0.0, goalTargetBrl(g) - purchasedBrl(g, until: until) - investedFor(g, until: until))),
+          SplitGoal(
+            g.id,
+            g.personId,
+            g.deadline ?? noDeadline,
+            math.max(0.0, goalTargetBrl(g) - purchasedBrl(g, until: until) - investedFor(g, until: until)),
+            pausedFrom: g.pause?.since,
+            pausedUntil: g.pause?.until,
+            pausedCap: (g.pause?.cents ?? 0) / 100,
+          ),
     ];
   }
 
@@ -138,18 +161,53 @@ class AppState extends ChangeNotifier {
   /// Divisão do fundo entre as metas em [date] (hoje, se omitido).
   FundSplit splitAt([String? date]) {
     final at = date ?? data?.today ?? '';
-    return _splits[at] ??= splitFund(splitGoals(at), fundPools(at), splitConfig);
+    return _splits[at] ??= splitFund(splitGoals(at), fundPools(at), splitConfig, month: at.length >= 7 ? at.substring(0, 7) : null);
   }
 
   /// Parte do fundo que conta para a meta (hoje, ou em [at]).
   double goalFund(Goal g, {String? at}) => splitAt(at).of(g.id);
 
   /// Em quantos meses cada meta chega, com cada pessoa aportando [monthly] por mês (id → valor) e o [extra] de agora.
-  Map<int, int?> forecastGoals(Map<int, double> monthly, {Map<int, double> extra = const {}}) {
+  Map<int, int?> forecastGoals(Map<int, double> monthly, {Map<int, double> extra = const {}, int maxMonths = 600}) {
     final d = data;
     if (d == null) return const {};
-    return forecastSplit(splitGoals(d.today), fundPools(d.today), monthly, monthlyRate, splitConfig, extra: extra);
+    return forecastSplit(splitGoals(d.today), fundPools(d.today), monthly, monthlyRate, splitConfig,
+        extra: extra, maxMonths: maxMonths, start: d.today.substring(0, 7));
   }
+
+  /// "E se a gente tirar?": sacar [gross] reais hoje do dinheiro de [personId] no fundo. Imposto das parcelas mais
+  /// antigas primeiro e, no ritmo dos últimos 3 meses, as metas que mudam de mês (antes → depois).
+  WithdrawPreview withdrawPreview(double gross, int personId) {
+    final d = data!;
+    final available = portfolio?.now(personId: personId).gross ?? 0;
+    final take = math.min(gross, available);
+    final tax = portfolio?.withdrawTax(take, personId: personId) ?? 0;
+    final before = paceForecast;
+    final after = forecastGoals(recentMonthly, extra: {personId: -take});
+    return WithdrawPreview(take, tax, available, {
+      for (final g in d.goals)
+        if (before[g.id] != after[g.id]) g.id: (before[g.id], after[g.id]),
+    });
+  }
+
+  /// A divisão do fundo daqui a [months] meses, com cada pessoa aportando [monthly] por mês.
+  FundSplit splitInMonths(int months, Map<int, double> monthly) {
+    final d = data;
+    if (d == null) return const FundSplit({}, {});
+    return splitAfter(splitGoals(d.today), fundPools(d.today), monthly, monthlyRate, splitConfig, months, start: d.today.substring(0, 7));
+  }
+
+  /// Quanto cada pessoa aportou por mês, em média, nos últimos 3 meses (o mês atual conta).
+  Map<int, double> get recentMonthly {
+    final d = data;
+    if (d == null) return const {};
+    return {for (final p in d.people) p.id: recentPace(d.movements, d.today, personId: p.id)};
+  }
+
+  Map<int, int?>? _paceForecast;
+
+  /// Em quantos meses cada meta chega no ritmo dos últimos 3 meses (null: não chega em 50 anos).
+  Map<int, int?> get paceForecast => _paceForecast ??= forecastGoals(recentMonthly);
 
   /// Quanto o fundo do casal (ou o dinheiro da dona da meta, se ela for de uma pessoa) precisa ter para a parte da meta
   /// ficar completa, mantendo a divisão escolhida. null se a meta não recebe nada do fundo (0% na divisão por porcentagem).
@@ -167,7 +225,7 @@ class AppState extends ChangeNotifier {
       if (now <= 0) return {for (final k in pools.keys) k: v / math.max(1, pools.length)};
       return pools.map((k, x) => MapEntry(k, x * v / now));
     }
-    bool full(double v) => splitFund(goals, at(v), cfg).of(g.id) >= mine.need - 0.01;
+    bool full(double v) => splitFund(goals, at(v), cfg, month: d.today.substring(0, 7)).of(g.id) >= mine.need - 0.01;
     var hi = math.max(now, mine.need) * 2 + 1;
     while (!full(hi)) {
       hi *= 2;

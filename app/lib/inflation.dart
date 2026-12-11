@@ -102,8 +102,21 @@ class InflationYear {
   final String from, to; // primeiro e último mês com IPCA (AAAA-MM)
   final double ipca, selic; // em fração
   final double? money; // R$ acima da inflação no fundo do casal (antes do imposto)
-  const InflationYear(this.year, this.from, this.to, this.ipca, this.selic, this.money);
+
+  /// Parte do rendimento que iria para o imposto (IR + IOF) sacando tudo no fim do período: a do fundo de vocês
+  /// (cada aporte com o seu tempo) ou, sem dinheiro no fundo, a do IR pelo tempo do período.
+  final double taxRate;
+
+  /// R$ que o fundo rendeu no período, antes do imposto (null sem dinheiro no fundo).
+  final double? earned;
+  const InflationYear(this.year, this.from, this.to, this.ipca, this.selic, this.money, [this.taxRate = 0, this.earned]);
   double get real => realGain(selic, ipca);
+
+  /// Ganho real depois do imposto: o rendimento do Tesouro Reserva sem a parte do imposto, contra o IPCA.
+  double get realAfterTax => realGain(selic * (1 - taxRate), ipca);
+
+  /// R$ acima da inflação depois do imposto.
+  double? get moneyAfterTax => money == null ? null : money! - (earned != null && earned! > 0 ? earned! * taxRate : 0);
   /// Começa em janeiro: o ano até o último IPCA (senão, 12 meses).
   bool get yearToDate => from == '$year-01';
 }
@@ -137,15 +150,22 @@ InflationYear? _inflationPeriod(AppData d, SelicIndex selic, Portfolio? p, Strin
   final startDate = lastDayOf(prevMonth(from));
   final endDate = lastDayOf(to).compareTo(d.today) > 0 ? d.today : lastDayOf(to);
   final sel = selic.factor(startDate, endDate) - 1;
-  double? money;
+  double? money, earned;
+  var taxRate = irRate(daysBetween(startDate, endDate)); // sem dinheiro no fundo: como se ficasse aplicado o período todo
   if (p != null && p.movements.isNotEmpty) {
     final flows = [
       for (final m in p.movements)
         if (m.type != MoveType.pulo && m.date.compareTo(startDate) > 0 && m.date.compareTo(endDate) <= 0)
           (m.date, m.type == MoveType.aporte ? m.amount : -m.amount),
     ];
-    final start = p.snapshot(startDate).gross, end = p.snapshot(endDate).gross;
-    if (start > 0 || flows.isNotEmpty) money = aboveInflation(start: start, end: end, flows: flows, ipca: d.ipca, from: from, to: to);
+    final first = p.snapshot(startDate), last = p.snapshot(endDate);
+    final start = first.gross, end = last.gross;
+    if (start > 0 || flows.isNotEmpty) {
+      money = aboveInflation(start: start, end: end, flows: flows, ipca: d.ipca, from: from, to: to);
+      earned = end - start - flows.fold(0.0, (a, f) => a + f.$2);
+      // a parte do rendimento que o imposto levaria se sacassem tudo no fim do período
+      if (last.unrealized > 0) taxRate = last.tax / last.unrealized;
+    }
   }
-  return InflationYear(int.parse(to.substring(0, 4)), from, to, ipca, sel, money);
+  return InflationYear(int.parse(to.substring(0, 4)), from, to, ipca, sel, money, taxRate, earned);
 }

@@ -72,6 +72,12 @@ class MainActivity : FlutterFragmentActivity() {
                         Deadlines.set(this, list)
                         result.success(notifGranted())
                     }
+                    // --- widget da tela inicial: nome, data da ida e % da meta (sem valores) ---
+                    "setWidget" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        HomeWidget.set(this, (call.arguments as? Map<String, Any?>) ?: emptyMap())
+                        result.success(true)
+                    }
                     "openedFromShortcut" -> {
                         val v = pendingShortcut
                         pendingShortcut = null

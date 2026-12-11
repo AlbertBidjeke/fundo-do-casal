@@ -23,7 +23,7 @@ enum Topic {
   cartela,
 }
 
-const helpRevisado = '09/12/2026';
+const helpRevisado = '11/12/2026';
 
 const _texts = <Topic, (String, String)>{
   Topic.tesouroReserva: (
@@ -65,7 +65,10 @@ const _texts = <Topic, (String, String)>{
   Topic.meta: (
     'Como a meta é calculada',
     'O app soma quanto vale hoje o que conta para a meta e calcula quanto aportar por mês para chegar no prazo, contando que '
-        'o dinheiro continue rendendo a Selic do último mês. "No ritmo" quer dizer que vocês estão onde deveriam estar nesta data.'
+        'o dinheiro continue rendendo a Selic do último mês. "No ritmo" quer dizer que vocês estão onde deveriam estar nesta data. '
+        'Meta sem prazo não pede um tanto por mês: o cartão mostra quando ela chega no ritmo dos últimos 3 meses. Pausar a meta '
+        '(em Editar) deixa ela com o que já tem até o mês em que volta: nesse tempo ela sai do combinado e o dinheiro novo vai '
+        'para as outras metas.'
   ),
   Topic.simulador: (
     'Simulador "e se"',

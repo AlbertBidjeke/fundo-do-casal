@@ -137,4 +137,22 @@ void main() {
     expect(cambio.first['nome'] as String, endsWith('· Viagem Chile'));
     expect(list.any((m) => '${m['nome']}'.contains(RegExp(r'\d'))), isFalse); // nada de valores no texto
   });
+
+  test('avisos do celular: vencimento só dos meus investimentos que ainda têm dinheiro, sem valores', () {
+    const me = Person(1, 'ele@teste', 'ele', null, 5, true, []);
+    const other = Person(2, 'ela@teste', 'ela', null, 5, true, []);
+    const created = '2026-01-10 00:00:00';
+    final d = AppData(me, const [me, other], const [], const [], const [], const {}, '2026-12-11', const {}, const [], const {}, const [], const [
+      Investment(1, 1, 'CDB do banco', 'pre', 12, false, null, '2027-01-15', null, created),
+      Investment(2, 2, 'LCI dela', 'cdi', 95, true, null, '2027-01-20', null, created), // da outra pessoa: avisa no celular dela
+      Investment(3, 1, 'CDB que já venceu', 'pre', 12, false, null, '2026-12-01', null, created),
+      Investment(4, 1, 'Tesouro sem vencimento', 'selic', null, false, null, null, null, created),
+      Investment(5, 1, 'CDB resgatado antes', 'pre', 12, false, null, '2027-03-01', null, created),
+      Investment(6, 1, 'LCI vence hoje', 'cdi', 95, true, null, '2026-12-11', null, created),
+    ]);
+    final list = nativeDeadlines(d, open: (i) => i.id != 5).where((m) => m['tipo'] == 'vencimento').toList();
+    expect(list.map((m) => m['id']), [1, 6]);
+    expect(list.map((m) => m['data']), ['2027-01-15', '2026-12-11']);
+    expect(list.map((m) => m['nome']), ['CDB do banco', 'LCI vence hoje']);
+  });
 }

@@ -64,3 +64,10 @@ cd app; flutter build web --dart-define=API_BASE=http://localhost:8788 --dart-de
 ```
 
 O login de teste sem convite só funciona com o servidor local (`DEV_LOGIN=1` no arquivo `api/.dev.vars`).
+
+Os testes automáticos não usam a internet nem mexem em banco nenhum: o do servidor cria um banco vazio na memória.
+
+```powershell
+cd api; npm test
+cd app; flutter test
+```

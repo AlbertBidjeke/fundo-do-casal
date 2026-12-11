@@ -26,11 +26,12 @@ double paidIn(AppData d, int personId, String month) => d.movements
   var total = 0.0;
   final goals = <Goal>[];
   for (final g in d.goals) {
-    if (!g.isCouple || g.deadline.compareTo(month) < 0) continue;
+    // sem prazo não pede um tanto por mês; pausada fica fora do combinado até voltar
+    if (!g.isCouple || g.deadline == null || g.deadline!.compareTo(month) < 0 || g.pausedIn(month)) continue;
     final target = s.goalTargetBrl(g);
     final start = s.goalValueAt(g, prevEnd);
     if (start >= target || s.goalCurrent(g) >= target) continue; // já chegou (no começo do mês ou agora)
-    final need = monthlyContribution(start, target, math.max(1, monthsUntil(prevEnd, g.deadline)), s.monthlyRate);
+    final need = monthlyContribution(start, target, math.max(1, monthsUntil(prevEnd, g.deadline!)), s.monthlyRate);
     if (need > 0) {
       total += need;
       goals.add(g);
@@ -310,17 +311,22 @@ class _InflationCardState extends State<InflationCard> {
             child: Text(above ? 'de ganho real' : 'abaixo da inflação', style: t.bodyMedium?.copyWith(color: muted)),
           ),
         ]),
+        Text(
+          r.realAfterTax >= 0
+              ? 'Depois do imposto: ${pct(r.realAfterTax, sign: true)} de ganho real'
+              : 'Depois do imposto: ${pct(r.realAfterTax, sign: true)}, abaixo da inflação',
+          style: numStyle(t.bodyMedium, weight: FontWeight.w500, color: r.realAfterTax >= 0 ? muted : Palette.loss(context)),
+        ),
         const SizedBox(height: 10),
         bar('Tesouro Reserva', r.selic, gold),
         bar('Inflação (IPCA)', r.ipca, muted.withValues(alpha: 0.55)),
         if (r.money != null) ...[
           const SizedBox(height: 8),
           InfoBox(
-            above && r.money! >= 0 ? Icons.trending_up : Icons.trending_down,
-            r.money! >= 0
-                ? 'No fundo de vocês: ${money(r.money!)} acima da inflação no período, antes do imposto.'
-                : 'No fundo de vocês: ${money(-r.money!)} abaixo da inflação no período, antes do imposto.',
-            color: r.money! >= 0 ? Palette.gain(context) : Palette.loss(context),
+            r.moneyAfterTax! >= 0 ? Icons.trending_up : Icons.trending_down,
+            'No fundo de vocês, no período: ${money(r.money!.abs())} ${r.money! >= 0 ? 'acima' : 'abaixo'} da inflação antes do imposto '
+            'e ${money(r.moneyAfterTax!.abs())} ${r.moneyAfterTax! >= 0 ? 'acima' : 'abaixo'} depois dele, se sacassem tudo no fim do período.',
+            color: r.moneyAfterTax! >= 0 ? Palette.gain(context) : Palette.loss(context),
           ),
         ],
         const SizedBox(height: 8),

@@ -112,9 +112,10 @@ List<(String, String?)> suggestedChecklist(Goal g, String today) {
   ];
 }
 
-/// Avisos que o Android agenda: cancelamento grátis (3 dias antes), tarefas do checklist (3 dias antes)
-/// e o dia de comprar moeda do plano. Só textos, sem valores.
-List<Map<String, Object?>> nativeDeadlines(AppData d) {
+/// Avisos que o Android agenda: cancelamento grátis (3 dias antes), tarefas do checklist (3 dias antes),
+/// o dia de comprar moeda do plano e o vencimento dos meus investimentos (7 dias antes; [open] diz se ainda tem
+/// dinheiro nele). Só textos, sem valores.
+List<Map<String, Object?>> nativeDeadlines(AppData d, {bool Function(Investment i)? open}) {
   bool mine(Goal g) => g.isCouple || g.personId == d.me.id;
   final goals = {for (final g in d.goals) g.id: g};
   return [
@@ -127,5 +128,8 @@ List<Map<String, Object?>> nativeDeadlines(AppData d) {
       if (g.currencyPlan != null && mine(g))
         for (final day in planStatus(g, g.currencyPlan!, d.purchases, d.today).reminders.take(12))
           {'id': g.id, 'data': day, 'nome': 'Comprar ${currencyOf(g.currencyPlan!.currency)?.name.toLowerCase() ?? g.currencyPlan!.currency} · ${g.name}', 'tipo': 'cambio'},
+    for (final i in d.investments)
+      if (i.personId == d.me.id && i.maturity != null && i.maturity!.compareTo(d.today) >= 0 && (open?.call(i) ?? true))
+        {'id': i.id, 'data': i.maturity, 'nome': i.name, 'tipo': 'vencimento'},
   ];
 }

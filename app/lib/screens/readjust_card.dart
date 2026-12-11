@@ -52,7 +52,8 @@ class _ReadjustCardState extends State<ReadjustCard> {
   String? _effect(Readjust r) {
     final s = widget.s, d = s.data!;
     final month = d.today.substring(0, 7);
-    final goals = d.goals.where((g) => g.isCouple && g.deadline.compareTo(month) >= 0).toList()..sort((a, b) => a.deadline.compareTo(b.deadline));
+    final goals = d.goals.where((g) => g.isCouple && g.deadline != null && g.deadline!.compareTo(month) >= 0 && !g.pausedIn(month)).toList()
+      ..sort((a, b) => a.deadline!.compareTo(b.deadline!));
     final g = goals.firstOrNull;
     if (g == null || s.goalCurrent(g) >= s.goalTargetBrl(g)) return null;
     // cada um no valor principal de hoje; muda só o meu
@@ -63,9 +64,9 @@ class _ReadjustCardState extends State<ReadjustCard> {
       final n = before - after;
       return 'Com isso, ${g.name} chega ${n == 1 ? '1 mês' : '$n meses'} antes.';
     }
-    final left = math.max(0, monthsUntil(d.today, g.deadline));
+    final left = math.max(0, monthsUntil(d.today, g.deadline!));
     if (left <= 0 || discreet.value) return null;
-    return 'Até ${deadlineBr(g.deadline)}, são ${money((r.toCents - r.fromCents) / 100 * left)} a mais para ${g.name}.';
+    return 'Até ${deadlineBr(g.deadline!)}, são ${money((r.toCents - r.fromCents) / 100 * left)} a mais para ${g.name}.';
   }
 
   Future<void> _remember(Readjust r) async {

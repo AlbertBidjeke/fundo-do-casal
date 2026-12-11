@@ -30,6 +30,10 @@ class Palette {
   static Color card(BuildContext c) => isDark(c) ? const Color(0xFF17201D) : Colors.white;
   static Color soft(BuildContext c) => isDark(c) ? const Color(0xFF1F2A26) : const Color(0xFFF1F3EE);
   static Color muted(BuildContext c) => Theme.of(c).colorScheme.onSurfaceVariant;
+
+  /// Gráfico "Tudo junto": o fundo e os outros investimentos (par conferido para daltonismo, no claro e no escuro).
+  static Color fundLayer(BuildContext c) => isDark(c) ? const Color(0xFF2A9F82) : const Color(0xFF007A5E);
+  static Color othersLayer(BuildContext c) => isDark(c) ? const Color(0xFFCC912A) : const Color(0xFFC98712);
 }
 
 /// Números com todos os dígitos da mesma largura (valores não "dançam").

@@ -72,6 +72,14 @@
             </intent-filter>
         </receiver>
 
+        <!-- Widget da tela inicial: a contagem até a viagem e a % da meta, sem valores -->
+        <receiver android:name=".HomeWidgetProvider" android:exported="false" android:label="@string/widget_nome">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/home_widget_info"/>
+        </receiver>
+
         <!-- Entregar o APK baixado ao instalador do Android -->
         <provider
             android:name="androidx.core.content.FileProvider"

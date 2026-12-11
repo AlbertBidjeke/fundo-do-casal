@@ -10,14 +10,17 @@ import '../since_last.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'all_together.dart';
 import 'aporte_sheet.dart';
 import 'cartela_card.dart';
 import 'challenges.dart';
 import 'couple_cards.dart';
 import 'goals.dart';
 import 'investments.dart';
+import 'month_turn.dart';
 import 'programado_card.dart';
 import 'readjust_card.dart';
+import 'stale_card.dart';
 import 'summary_sheet.dart';
 import 'year_review.dart';
 
@@ -39,14 +42,15 @@ List<ChartMark> chartSaques(AppData d, {int? personId}) => [
 ChartGoal? chartGoal(AppState s, {int? personId}) {
   final d = s.data!;
   final month = d.today.substring(0, 7);
-  final list = d.goals.where((g) => (personId == null ? g.isCouple : g.personId == personId) && g.deadline.compareTo(month) > 0).toList()
-    ..sort((a, b) => a.deadline.compareTo(b.deadline));
+  final list = d.goals.where((g) => (personId == null ? g.isCouple : g.personId == personId) && g.deadline != null && g.deadline!.compareTo(month) > 0 && !g.pausedIn(month))
+      .toList()
+    ..sort((a, b) => a.deadline!.compareTo(b.deadline!));
   final pace = recentPace(d.movements, d.today, personId: personId);
   for (final g in list) {
     // a linha fica onde o fundo (ou o dinheiro da pessoa) precisa chegar para a parte desta meta ficar completa,
     // contando as metas que enchem antes dela
     final level = s.fundLevelFor(g);
-    if (level != null && level > 0) return ChartGoal(g.name, level, g.deadline, pace, s.monthlyRate);
+    if (level != null && level > 0) return ChartGoal(g.name, level, g.deadline!, pace, s.monthlyRate);
   }
   return null;
 }
@@ -111,6 +115,9 @@ class PersonPage extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: s.refresh,
       child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
+        if (mine) StaleDataCard(s), // Selic, IPCA ou cotações parados: desde quando
+        if (mine) AnniversaryCard(s), // na semana em que o fundo faz anos
+        if (mine) MonthTurnPrompt(s), // do dia 1 ao 10: a virada do mês em 3 passos
         if (mine) SinceLastCard(s),
         if (mine) PendingAportesCard(s),
         HeroCard(now, gradient: Palette.hero(idx), title: mine ? 'MINHA CARTEIRA · TESOURO RESERVA' : 'CARTEIRA DE ${person.name.toUpperCase()}'),
@@ -126,6 +133,7 @@ class PersonPage extends StatelessWidget {
             goal: chartGoal(s, personId: person.id),
           ),
         ),
+        AllTogetherCard(s, personId: person.id), // só com outros investimentos
         SectionCard(
           title: 'Registros',
           trailing: const HelpButton(Topic.estimado),
@@ -162,6 +170,8 @@ class CouplePage extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: s.refresh,
       child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
+        StaleDataCard(s),
+        AnniversaryCard(s),
         HeroCard(
           now,
           gradient: Palette.couple,
@@ -187,6 +197,7 @@ class CouplePage extends StatelessWidget {
         CombinadoCard(s),
         YearReviewTile(s), // de 15 de dezembro ao fim de janeiro
         SummaryTile(s),
+        MonthTurnTile(s),
         WealthCard(s),
         if (fund.total > 0)
           SectionCard(
@@ -249,6 +260,7 @@ class CouplePage extends StatelessWidget {
           );
         }),
         InflationCard(s), // logo abaixo do gráfico: o dinheiro cresceu mais que os preços?
+        AllTogetherCard(s), // o fundo e os outros investimentos no mesmo gráfico
         for (final g in goals) GoalCard(s, g),
         SectionCard(
           title: 'Últimos registros',

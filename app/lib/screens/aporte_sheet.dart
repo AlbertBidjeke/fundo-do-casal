@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../calc.dart';
 import '../equivalent.dart';
 import '../format.dart';
+import '../fund_split.dart' show addMonths;
 import '../milestones.dart';
 import '../model.dart';
 import '../state.dart';
@@ -156,6 +157,9 @@ class _AporteSheetState extends State<_AporteSheet> {
               autofocus: true,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(labelText: 'Valor', prefixText: 'R\$ '),
+              onChanged: (_) {
+                if (_type == MoveType.saque) setState(() {}); // a prévia do saque acompanha o valor
+              },
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
@@ -171,6 +175,11 @@ class _AporteSheetState extends State<_AporteSheet> {
                 if (picked != null) setState(() => _date = isoDate(picked));
               },
             ),
+            // "E se a gente tirar?": só para um saque de hoje (um saque antigo é só registro)
+            if (_type == MoveType.saque && _date == d.today) ...[
+              const SizedBox(height: 12),
+              WithdrawPreviewBox(widget.s, parseCents(_value.text)),
+            ],
             const SizedBox(height: 16),
             FilledButton(
               onPressed: _busy
@@ -196,6 +205,57 @@ class _AporteSheetState extends State<_AporteSheet> {
 
 extension on int {
   String toCentsText() => cents(this);
+}
+
+/// "E se a gente tirar?": antes de um saque, quanto chega na conta depois do imposto e quais metas atrasam,
+/// no ritmo dos últimos 3 meses.
+class WithdrawPreviewBox extends StatelessWidget {
+  final AppState s;
+  final int? cents; // o valor digitado (null ou 0: ainda nada)
+  const WithdrawPreviewBox(this.s, this.cents, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = cents;
+    final muted = Palette.muted(context);
+    if (c == null || c <= 0) {
+      return InfoBox(Icons.help_outline, 'Digite o valor para ver quanto chega na conta depois do imposto e quais metas atrasam.', color: muted);
+    }
+    final d = s.data!;
+    final w = s.withdrawPreview(c / 100, d.me.id);
+    final month = d.today.substring(0, 7);
+    final lines = <String>[];
+    if (c / 100 > w.available + 0.005) {
+      lines.add(discreet.value ? 'O valor passa do que você tem no fundo.' : 'Você tem ${money(w.available)} no fundo: a conta usa esse valor.');
+    }
+    if (!discreet.value && w.gross > 0) {
+      lines.add(w.tax < 0.005
+          ? 'Sem imposto: o que sai ainda não rendeu. Chegam ${money(w.net)} na conta.'
+          : 'Imposto estimado sobre o que rendeu: ${money(w.tax)}. Chegam uns ${money(w.net)} na conta.');
+    }
+    String when(int? n) => n == null ? 'mais de 50 anos' : n == 0 ? 'este mês' : deadlineBr(addMonths(month, n));
+    final goals = {for (final g in d.goals) g.id: g};
+    final late = [
+      for (final e in w.delays.entries)
+        if (goals[e.key] != null && (e.value.$2 == null || (e.value.$1 != null && e.value.$2! > e.value.$1!))) (goals[e.key]!, e.value.$1, e.value.$2),
+    ]..sort((a, b) => (a.$2 ?? 1 << 30).compareTo(b.$2 ?? 1 << 30));
+    if (late.isEmpty) {
+      lines.add('Nenhuma meta muda de mês.');
+    } else {
+      for (final (g, before, after) in late) {
+        lines.add(before == 0
+            ? '${g.name} deixa de estar completa: fica pronta de novo em ${when(after)}.'
+            : after == null
+            ? '${g.name}: passa a demorar mais de 50 anos (era ${when(before)}).'
+            : '${g.name}: ${after - before! == 1 ? '1 mês' : '${after - before} meses'} depois (${when(before)} → ${when(after)}).');
+      }
+    }
+    return InfoBox(
+      Icons.calculate_outlined,
+      'E se tirar hoje?\n${lines.join('\n')}',
+      color: late.isEmpty ? Palette.gain(context) : Palette.warn(context),
+    );
+  }
 }
 
 /// Editar ou apagar um movimento (só o de quem registrou).

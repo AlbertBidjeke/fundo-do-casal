@@ -149,7 +149,9 @@ class _TripPageState extends State<TripPage> {
                     ),
                   ),
                 ]),
-                Text(g.tripDate != null ? 'Ida em ${dateBr(g.tripDate!)}' : 'Prazo: ${deadlineBr(g.deadline)} · defina a data da ida em Editar',
+                Text(g.tripDate != null ? 'Ida em ${dateBr(g.tripDate!)}' : g.deadline == null
+                    ? 'Sem data ainda · defina a data da ida em Editar'
+                    : 'Prazo: ${deadlineBr(g.deadline!)} · defina a data da ida em Editar',
                     style: t.bodySmall?.copyWith(color: Colors.white70)),
                 const SizedBox(height: 18),
                 Text('Garantido', style: t.labelLarge?.copyWith(color: Colors.white70)),

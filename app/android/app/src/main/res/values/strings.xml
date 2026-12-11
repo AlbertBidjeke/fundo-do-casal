@@ -7,4 +7,7 @@
     <string name="atalho_moeda">Registrar compra de moeda</string>
     <string name="atalho_conversor_curto">Conversor</string>
     <string name="atalho_conversor">Conversor de moedas</string>
+    <!-- Widget da tela inicial -->
+    <string name="widget_nome">Viagem e meta</string>
+    <string name="widget_descricao">A contagem até a viagem e quanto da meta já está guardado, sem valores</string>
 </resources>

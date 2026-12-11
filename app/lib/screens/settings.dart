@@ -11,6 +11,7 @@ import '../state.dart';
 import '../update.dart';
 import '../widgets.dart';
 import '../year_review.dart';
+import 'agenda_card.dart';
 import 'import_page.dart';
 import 'year_review.dart';
 
@@ -213,6 +214,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
           ]),
         ),
+        AgendaCard(widget.s),
         SectionCard(
           title: 'Importar extratos',
           child: Column(children: [

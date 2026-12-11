@@ -143,7 +143,7 @@ class Api {
     required String name,
     required String icon,
     required int targetCents,
-    required String deadline,
+    required String? deadline, // null: sem prazo
     required bool couple,
     String currency = 'BRL',
     Map<String, dynamic>? budget,
@@ -155,7 +155,7 @@ class Api {
         'nome': name,
         'icone': icon,
         'alvo_centavos': targetCents,
-        'prazo': deadline,
+        'prazo': deadline ?? noDeadline,
         'dono': couple ? 'casal' : 'eu',
         'moeda': currency,
         'orcamento': budget,
@@ -163,6 +163,14 @@ class Api {
         'corrigir_ipca': ?inflationAdjusted,
         'ipca_desde': ?inflationSince,
       });
+
+  /// Pausa a meta até o mês [until] (AAAA-MM, quando ela volta), com a parte do fundo dela hoje ([cents]);
+  /// [postpone] meses empurram o prazo junto. [until] null: retoma agora.
+  Future<void> pauseGoal(int id, {String? until, int cents = 0, int postpone = 0}) => _send('PUT', '/metas/$id/pausa', {
+    'ate': until,
+    if (until != null) 'centavos': cents,
+    if (until != null && postpone > 0) 'adiar_meses': postpone,
+  });
 
   /// Compra da viagem (nova ou editada). [body] já no formato do servidor.
   Future<void> savePurchase(int? id, Map<String, dynamic> body) => _send(id == null ? 'POST' : 'PUT', id == null ? '/compras' : '/compras/$id', body);
@@ -237,4 +245,13 @@ class Api {
         'lembrete_ativo': ?reminderOn,
         'valores_rapidos': ?quickCents,
       });
+
+  /// Agenda (Google Agenda e outras): se o link está ligado e quando a agenda buscou as datas pela última vez.
+  Future<Map<String, dynamic>> agendaStatus() async => ((await _send('GET', '/agenda')) as Map).cast<String, dynamic>();
+
+  /// Cria o link da agenda, ou troca por um novo (o antigo para de funcionar na hora). Devolve o link inteiro.
+  Future<String> createAgenda() async => '$apiBase${((await _send('POST', '/agenda', {})) as Map)['caminho']}';
+
+  /// Desliga a agenda: o link para de funcionar.
+  Future<void> deleteAgenda() => _send('DELETE', '/agenda');
 }

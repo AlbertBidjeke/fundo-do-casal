@@ -17,6 +17,7 @@ const ATIVOS = ['TESOURO_RESERVA'];
 // Moedas acompanhadas (cotação em reais). Fonte: AwesomeAPI, gratuita e sem chave.
 const MOEDAS = ['USD', 'EUR', 'ARS', 'CLP', 'UYU', 'PYG', 'BOB', 'PEN', 'COP'];
 const COTACAO_CACHE_MS = 60_000;
+const SEM_PRAZO = '9999-12';       // meta sem prazo: o banco exige um prazo, e este fica depois de todos
 
 export default {
   async fetch(req, env, ctx) {
@@ -50,6 +51,9 @@ async function rotear(req, env, ctx) {
 
   if (p === '/' && m === 'GET') return json({ ok: true, app: 'fundo-do-casal' });
   if (p === '/cotacoes' && m === 'GET') return cotacoes(env); // público: só cotações, nenhum dado de vocês
+  // agenda (Google Agenda e outras): sem login, o segredo do link é a senha; só datas e nomes, nenhum valor
+  const agenda = p.match(/^\/agenda\/([A-Za-z0-9_-]{43})\.ics$/);
+  if (agenda && (m === 'GET' || m === 'HEAD')) return agendaIcs(env, agenda[1]);
   if (p === '/auth/convite' && m === 'POST') return loginConvite(req, env);
   if (p === '/auth/dev' && m === 'POST') return loginDev(req, env);
 
@@ -83,6 +87,8 @@ async function rotear(req, env, ctx) {
   if (r && m === 'DELETE') return apagarDesafio(env, eu, +r[1]);
   r = p.match(/^\/metas\/(\d+)\/plano$/);
   if (r && m === 'PUT') return salvarPlano(req, env, eu, +r[1]);
+  r = p.match(/^\/metas\/(\d+)\/pausa$/);
+  if (r && m === 'PUT') return pausarMeta(req, env, eu, +r[1]);
   if (p === '/checklist' && m === 'POST') return salvarTarefa(req, env, eu, null);
   r = p.match(/^\/checklist\/(\d+)$/);
   if (r && m === 'PUT') return salvarTarefa(req, env, eu, +r[1]);
@@ -108,6 +114,9 @@ async function rotear(req, env, ctx) {
   r = p.match(/^\/cartelas\/(\d+)\/casas\/(\d+)$/);
   if (r && m === 'POST') return riscarCasa(req, env, eu, +r[1], +r[2]);
   if (r && m === 'DELETE') return desmarcarCasa(env, +r[1], +r[2]);
+  if (p === '/agenda' && m === 'GET') return verAgenda(env, eu);
+  if (p === '/agenda' && m === 'POST') return criarAgenda(env, eu);
+  if (p === '/agenda' && m === 'DELETE') return apagarAgenda(env, eu);
   throw new Erro(404, 'Rota não encontrada');
 }
 
@@ -154,10 +163,15 @@ async function loginDev(req, env) {
   return abrirSessao(req, env, p.id);
 }
 
+/** Um segredo aleatório de 32 bytes, em base64url (43 letras). */
+function segredo() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 /** Cria a sessão deste aparelho: um segredo aleatório que só o celular conhece (o banco guarda o resumo). */
 async function abrirSessao(req, env, pessoaId) {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const token = segredo();
   const aparelho = nomeAparelho(req);
   await env.DB.batch([
     env.DB.prepare('INSERT INTO aparelhos (pessoa_id, token_hash, nome) VALUES (?, ?, ?)').bind(pessoaId, await sha256(token), aparelho),
@@ -357,6 +371,45 @@ async function salvarMeta(req, env, eu, id) {
   const r = await env.DB.prepare('INSERT INTO metas (dono, nome, icone, alvo_centavos, prazo, corrigir_ipca, ipca_desde, moeda, orcamento, ida, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
     .bind(dono, nome, icone, alvo, prazo, ipca, ipca ? desdeDoApp ?? mes : null, moeda, orcamento, ida, eu.id).first();
   return json({ id: r.id }, 201);
+}
+
+/** Pausa guardada na meta: { desde, ate, centavos } (ate = o mês em que a meta volta), ou null. */
+function lerPausa(t) {
+  try {
+    const p = JSON.parse(t || 'null');
+    return p && typeof p.desde === 'string' && typeof p.ate === 'string' ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+// Pausar: a meta fica com a parte do fundo que tem hoje (o app manda em centavos) até o mês em que volta, e sai do
+// combinado e do ritmo. Retomar ({ ate: null }) guarda o período que já passou, para a divisão do fundo daqueles
+// meses não mudar; pausa que começou neste mesmo mês some.
+async function pausarMeta(req, env, eu, id) {
+  const b = await corpo(req);
+  const atual = await env.DB.prepare('SELECT dono, prazo, pausa FROM metas WHERE id = ?').bind(id).first();
+  if (!atual) throw new Erro(404, 'Meta não encontrada');
+  if (atual.dono !== 'casal' && atual.dono !== String(eu.id)) throw new Erro(403, 'Meta de outra pessoa');
+  const mes = hojeBR().slice(0, 7);
+  const antes = lerPausa(atual.pausa);
+  const correndo = antes && antes.desde <= mes && mes < antes.ate;
+  if (b.ate === null) {
+    const pausa = !correndo ? atual.pausa : antes.desde < mes ? JSON.stringify({ ...antes, ate: mes }) : null;
+    await env.DB.prepare('UPDATE metas SET pausa = ? WHERE id = ?').bind(pausa, id).run();
+    return json({ ok: true });
+  }
+  const ate = String(b.ate || '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ate) || ate <= mes || ate > somarMeses(mes, 24)) {
+    throw new Erro(400, 'Volta inválida: escolha um mês de 1 a 24 meses à frente');
+  }
+  const centavos = inteiro(b.centavos ?? 0, 0, 100_000_000_00, 'parte do fundo');
+  const adiar = inteiro(b.adiar_meses ?? 0, 0, 24, 'meses para adiar');
+  // pausa que já corre: muda só a volta (o começo e a parte guardada continuam os de quando pausou)
+  const pausa = correndo ? { desde: antes.desde, ate, centavos: antes.centavos } : { desde: mes, ate, centavos };
+  const prazo = adiar && atual.prazo !== SEM_PRAZO ? somarMeses(atual.prazo, adiar) : atual.prazo;
+  await env.DB.prepare('UPDATE metas SET pausa = ?, prazo = ? WHERE id = ?').bind(JSON.stringify(pausa), prazo, id).run();
+  return json({ ok: true });
 }
 
 async function apagarMeta(env, eu, id) {
@@ -1188,6 +1241,13 @@ async function registrarProgramados(env) {
   }
 }
 
+/** AAAA-MM daqui a [n] meses. */
+function somarMeses(ym, n) {
+  const [a, m] = ym.split('-').map(Number);
+  const t = a * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+}
+
 function mesAnterior(ym) {
   const [y, m] = ym.split('-').map(Number);
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
@@ -1256,6 +1316,175 @@ async function desmarcarCasa(env, cartelaId, casa) {
   // só tira o risco: o aporte continua registrado
   await env.DB.prepare('DELETE FROM cartela_casas WHERE cartela_id = ? AND casa = ?').bind(cartelaId, casa).run();
   return json({ ok: true });
+}
+
+/* ------------------------------------------------------------------ agenda */
+// Agenda de cada pessoa (Google Agenda, a do iPhone, Outlook...): um link secreto que a agenda assina e busca sozinha,
+// algumas vezes por dia. Só datas e nomes: a viagem, os prazos das metas, os cancelamentos grátis, as tarefas da
+// viagem, os vencimentos dos investimentos da pessoa, os dias de aporte e o aniversário do fundo. Nenhum valor.
+// O banco guarda só o resumo (SHA-256) do segredo: o link inteiro fica no celular que o criou.
+
+async function verAgenda(env, eu) {
+  const a = await env.DB.prepare('SELECT criada_em, buscada_em FROM agendas WHERE pessoa_id = ?').bind(eu.id).first();
+  return json(a ? { ativa: true, criada_em: a.criada_em, buscada_em: a.buscada_em } : { ativa: false });
+}
+
+/** Cria o link da agenda ou troca por um novo: o antigo para de funcionar na hora. */
+async function criarAgenda(env, eu) {
+  const token = segredo();
+  await env.DB.prepare(
+    `INSERT INTO agendas (pessoa_id, token_hash) VALUES (?, ?)
+     ON CONFLICT(pessoa_id) DO UPDATE SET token_hash = excluded.token_hash, criada_em = datetime('now'), buscada_em = NULL`,
+  ).bind(eu.id, await sha256(token)).run();
+  return json({ caminho: `/agenda/${token}.ics` }, 201);
+}
+
+async function apagarAgenda(env, eu) {
+  await env.DB.prepare('DELETE FROM agendas WHERE pessoa_id = ?').bind(eu.id).run();
+  return json({ ok: true });
+}
+
+/** O arquivo da agenda (iCalendar), buscado pela agenda da pessoa sem login. */
+async function agendaIcs(env, token) {
+  const ag = await env.DB.prepare('SELECT pessoa_id FROM agendas WHERE token_hash = ?').bind(await sha256(token)).first();
+  if (!ag) throw new Erro(404, 'Rota não encontrada');
+  const eu = ag.pessoa_id;
+  // a última busca (anotada no máximo uma vez por hora): o app mostra que a agenda está buscando
+  await env.DB.prepare(
+    "UPDATE agendas SET buscada_em = datetime('now') WHERE pessoa_id = ? AND (buscada_em IS NULL OR buscada_em < datetime('now', '-1 hour'))",
+  ).bind(eu).run();
+  const [pessoa, metas, compras, tarefas, invs, prog, primeiro] = await Promise.all([
+    env.DB.prepare('SELECT dia_lembrete, lembrete_ativo FROM pessoas WHERE id = ?').bind(eu).first(),
+    // metas do casal e as da própria pessoa (as pessoais da outra pessoa ficam de fora)
+    env.DB.prepare("SELECT id, nome, prazo, ida, orcamento, pausa FROM metas WHERE dono = 'casal' OR dono = ? ORDER BY id").bind(String(eu)).all(),
+    env.DB.prepare('SELECT id, meta_id, descricao, cancelar_ate FROM compras WHERE cancelar_ate IS NOT NULL ORDER BY id').all(),
+    env.DB.prepare('SELECT id, meta_id, item, prazo FROM checklist WHERE prazo IS NOT NULL AND feito_em IS NULL ORDER BY id').all(),
+    env.DB.prepare('SELECT id, nome, vencimento FROM investimentos WHERE pessoa_id = ? AND vencimento IS NOT NULL ORDER BY id').bind(eu).all(),
+    env.DB.prepare('SELECT dia FROM programados WHERE pessoa_id = ?').bind(eu).first(),
+    env.DB.prepare("SELECT MIN(data) AS d FROM movimentos WHERE tipo = 'aporte'").first(),
+  ]);
+  const ev = [];
+  const metaDe = new Map(metas.results.map((g) => [g.id, g]));
+  for (const g of metas.results) {
+    if (g.ida) {
+      let noites = 0;
+      try {
+        noites = Math.max(0, Math.round(Number(JSON.parse(g.orcamento || 'null')?.noites) || 0));
+      } catch {}
+      ev.push({ uid: `viagem-${g.id}`, ini: g.ida, dias: noites + 1, titulo: `✈️ ${g.nome}`,
+        desc: noites ? `A viagem: ${noites === 1 ? '1 noite' : `${noites} noites`}, da ida à volta.` : 'O dia da ida.' });
+    }
+    if (g.prazo && g.prazo !== SEM_PRAZO) {
+      ev.push({ uid: `prazo-${g.id}`, ini: ultimoDiaDoMes(g.prazo), titulo: `🎯 Prazo da meta: ${g.nome}`,
+        desc: 'O mês combinado para o dinheiro da meta estar guardado.' });
+    }
+    const pausa = lerPausa(g.pausa);
+    if (pausa) ev.push({ uid: `pausa-${g.id}`, ini: `${pausa.ate}-01`, titulo: `▶️ A meta volta da pausa: ${g.nome}` });
+  }
+  for (const c of compras.results) {
+    const g = metaDe.get(c.meta_id);
+    if (g) ev.push({ uid: `cancelar-${c.id}`, ini: c.cancelar_ate, titulo: `↩️ Último dia para cancelar grátis: ${c.descricao}`, desc: `Compra da meta ${g.nome}.` });
+  }
+  for (const t of tarefas.results) {
+    const g = metaDe.get(t.meta_id);
+    if (g) ev.push({ uid: `tarefa-${t.id}`, ini: t.prazo, titulo: `📋 ${t.item}`, desc: `Tarefa da meta ${g.nome}. Marcada como feita no app, ela sai da agenda.` });
+  }
+  for (const i of invs.results) {
+    ev.push({ uid: `vencimento-${i.id}`, ini: i.vencimento, titulo: `🏦 Vence: ${i.nome}`, desc: 'O dinheiro volta para a conta. Decidam para onde ele vai.' });
+  }
+  // dias de aporte, dos 3 meses passados aos próximos 12: o da compra programada no banco ou o do lembrete
+  const [ano, mes] = hojeBR().split('-').map(Number);
+  if (prog || pessoa?.lembrete_ativo) {
+    for (let k = -3; k < 12; k++) {
+      const dia = diaDoAporte(ano, mes + k, prog ? prog.dia : pessoa.dia_lembrete);
+      ev.push({ uid: `aporte-${dia.slice(0, 7)}`, ini: dia, titulo: prog ? '🔁 Compra programada no banco' : '💰 Dia do aporte',
+        desc: prog ? 'O banco compra sozinho; confiram no app.' : 'O dia combinado para o aporte no fundo do casal.' });
+    }
+  }
+  // aniversário do fundo, a cada ano do primeiro aporte (29/02 comemora em 01/03 nos anos sem 29, como no app)
+  if (primeiro?.d) {
+    const [a0, m0, d0] = primeiro.d.split('-').map(Number);
+    for (let n = 1; a0 + n <= ano + 1; n++) {
+      ev.push({ uid: `aniversario-${n}`, ini: new Date(Date.UTC(a0 + n, m0 - 1, d0)).toISOString().slice(0, 10),
+        titulo: `🎂 ${n === 1 ? '1 ano' : `${n} anos`} do fundo do casal`, desc: `O primeiro aporte foi em ${primeiro.d.split('-').reverse().join('/')}.` });
+    }
+  }
+  return new Response(icsAgenda(eu, ev), {
+    headers: {
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Disposition': 'inline; filename="fundo-do-casal.ics"',
+      'Cache-Control': 'private, no-store',
+      'X-Robots-Tag': 'noindex',
+    },
+  });
+}
+
+const ultimoDiaDoMes = (ym) => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).toISOString().slice(0, 10);
+
+/** O dia do aporte no mês, como o lembrete do app (business_days.dart): 1 a 28 = dia fixo; 101 a 105 = 1º a 5º dia
+ *  útil; 199 = último dia útil. [mes] vai de 1 a 12 e pode sair do ano (13 = janeiro do ano seguinte, 0 = dezembro do anterior). */
+function diaDoAporte(ano, mes, codigo) {
+  const iso = (t) => new Date(t).toISOString().slice(0, 10);
+  if (codigo === 199) {
+    let t = Date.UTC(ano, mes, 0);
+    while (!diaUtil(iso(t))) t -= 864e5;
+    return iso(t);
+  }
+  if (codigo < 100) return iso(Date.UTC(ano, mes - 1, Math.min(28, Math.max(1, codigo))));
+  const n = Math.min(5, Math.max(1, codigo - 100));
+  for (let t = Date.UTC(ano, mes - 1, 1), conta = 0; ; t += 864e5) {
+    if (diaUtil(iso(t)) && ++conta === n) return iso(t);
+  }
+}
+
+/** O arquivo iCalendar (RFC 5545): eventos de dia inteiro, que não ocupam a agenda, em linhas de até 75 bytes. */
+function icsAgenda(pessoaId, eventos) {
+  const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  const data = (d) => d.replace(/-/g, '');
+  const agora = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const linhas = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Fundo do Casal//Agenda//PT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'X-WR-CALNAME:Fundo do Casal', 'X-WR-CALDESC:Datas do Fundo do Casal\\, sem valores', 'X-WR-TIMEZONE:America/Sao_Paulo',
+    'REFRESH-INTERVAL;VALUE=DURATION:PT6H', 'X-PUBLISHED-TTL:PT6H',
+  ];
+  for (const e of eventos) {
+    // data estragada no banco não derruba a agenda inteira: o evento fica de fora
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(e.ini || '') || isNaN(Date.parse(`${e.ini}T12:00:00Z`))) continue;
+    linhas.push(
+      'BEGIN:VEVENT',
+      `UID:${e.uid}-${pessoaId}@fundo-do-casal`,
+      `DTSTAMP:${agora}`,
+      `DTSTART;VALUE=DATE:${data(e.ini)}`,
+      `DTEND;VALUE=DATE:${data(somarDias(e.ini, e.dias || 1))}`,
+      `SUMMARY:${esc(e.titulo)}`,
+      ...(e.desc ? [`DESCRIPTION:${esc(e.desc)}`] : []),
+      'TRANSP:TRANSPARENT',
+      'END:VEVENT',
+    );
+  }
+  linhas.push('END:VCALENDAR');
+  return linhas.map(dobrarIcs).join('\r\n') + '\r\n';
+}
+
+/** Linha com mais de 75 bytes continua na seguinte, que começa com um espaço (sem cortar um caractere no meio). */
+function dobrarIcs(linha) {
+  const enc = new TextEncoder();
+  if (enc.encode(linha).length <= 75) return linha;
+  const partes = [];
+  let atual = '';
+  let tam = 0;
+  for (const ch of linha) {
+    const n = enc.encode(ch).length;
+    if (tam + n > (partes.length ? 74 : 75)) {
+      partes.push(atual);
+      atual = '';
+      tam = 0;
+    }
+    atual += ch;
+    tam += n;
+  }
+  partes.push(atual);
+  return partes.join('\r\n ');
 }
 
 /* ------------------------------------------------------------------ util */

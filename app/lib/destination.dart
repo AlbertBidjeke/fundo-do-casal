@@ -14,7 +14,8 @@ import 'plan.dart';
 /// Dia da ida: a data marcada ou o último dia do mês do prazo.
 String tripStart(Goal g) {
   if (g.tripDate != null) return g.tripDate!;
-  final y = int.parse(g.deadline.substring(0, 4)), m = int.parse(g.deadline.substring(5, 7));
+  final dl = g.deadline ?? noDeadline; // sem prazo: bem longe
+  final y = int.parse(dl.substring(0, 4)), m = int.parse(dl.substring(5, 7));
   return isoDate(DateTime.utc(y, m + 1, 0));
 }
 

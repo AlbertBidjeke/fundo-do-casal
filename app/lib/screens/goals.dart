@@ -16,6 +16,9 @@ import '../theme.dart';
 import '../trip.dart';
 import '../widgets.dart';
 import 'fund_split_card.dart';
+import 'goal_pause.dart';
+import 'goal_timeline.dart';
+import 'plan_b.dart';
 import 'trip_page.dart';
 
 const goalIcons = <String, IconData>{
@@ -121,20 +124,26 @@ class DeadlineSeal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final info = deadlineInfo(today, g.deadline, tripDate: g.tripDate);
-    final color = done
+    // meta sem prazo (e sem data de ida): só o selo "Sem prazo"
+    final info = g.deadline == null && g.tripDate == null ? null : deadlineInfo(today, g.deadline ?? noDeadline, tripDate: g.tripDate);
+    final color = done || info == null
         ? Palette.gain(context)
         : switch (info.tone) {
             DeadlineTone.ok => Palette.gain(context),
             DeadlineTone.soon => Palette.gold(context),
             DeadlineTone.passed => Palette.loss(context),
           };
-    final text = done ? '${info.when} · concluída' : '${info.when} · ${info.left}';
+    final when = info?.when ?? 'Sem prazo';
+    final text = done ? '$when · concluída' : info == null ? when : '$when · ${info.left}';
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
       decoration: BoxDecoration(color: color.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(99)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(done ? Icons.event_available : g.tripDate != null ? Icons.flight_takeoff : Icons.calendar_month_outlined, size: 15, color: color),
+        Icon(
+          done ? Icons.event_available : g.tripDate != null ? Icons.flight_takeoff : info == null ? Icons.all_inclusive : Icons.calendar_month_outlined,
+          size: 15,
+          color: color,
+        ),
         const SizedBox(width: 6),
         Flexible(
           child: Text(
@@ -189,6 +198,8 @@ String _statusText(GoalStatus s) => switch (s) {
   GoalStatus.umPoucoAtras => 'Um pouco atrás',
   GoalStatus.precisaReforcar => 'Precisa reforçar',
   GoalStatus.concluida => 'Concluída!',
+  GoalStatus.pausada => 'Pausada',
+  GoalStatus.semPrazo => 'Sem prazo',
 };
 
 /// Data (AAAA-MM) daqui a [n] meses.
@@ -204,6 +215,7 @@ GoalProgress progressOf(AppState s, Goal g) {
     current: s.goalCurrent(g),
     target: s.goalTargetBrl(g),
     deadline: g.deadline,
+    pausedUntil: g.pausedIn(d.today.substring(0, 7)) ? g.pause!.until : null,
     createdOn: g.createdOn.isEmpty ? d.today : g.createdOn,
     valueAtCreation: s.goalValueAt(g, g.createdOn.isEmpty ? d.today : g.createdOn),
     today: d.today,
@@ -222,9 +234,10 @@ class GoalCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final p = progressOf(s, g);
     final color = switch (p.status) {
-      GoalStatus.noRitmo || GoalStatus.concluida => Palette.gain(context),
+      GoalStatus.noRitmo || GoalStatus.concluida || GoalStatus.semPrazo => Palette.gain(context),
       GoalStatus.umPoucoAtras => Palette.warn(context),
       GoalStatus.precisaReforcar => Palette.loss(context),
+      GoalStatus.pausada => Palette.muted(context),
     };
     final gold = Palette.gold(context);
     final part = splitLabel(s, g);
@@ -352,8 +365,11 @@ class GoalCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Pill(_statusText(p.status), color: color),
+                        // sem prazo: o selo de cima já diz
+                        if (p.status != GoalStatus.semPrazo) ...[
+                          const SizedBox(width: 8),
+                          Pill(_statusText(p.status), color: color),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 14),
@@ -368,7 +384,13 @@ class GoalCard extends StatelessWidget {
                         Text('esperado hoje: ${pct(p.plannedPct!)}', style: numStyle(t.labelMedium, weight: FontWeight.w400, color: Palette.muted(context))),
                       ],
                     ]),
-                    if (p.status != GoalStatus.concluida) ...[
+                    if (p.status == GoalStatus.pausada) ...[
+                      const SizedBox(height: 12),
+                      _PausedBox(s, g, p),
+                    ] else if (p.status == GoalStatus.semPrazo) ...[
+                      const SizedBox(height: 12),
+                      InfoBox(Icons.lightbulb_outline, _noDeadlineText(s, g), color: gold),
+                    ] else if (p.status != GoalStatus.concluida) ...[
                       const SizedBox(height: 12),
                       InfoBox(
                         Icons.lightbulb_outline,
@@ -378,6 +400,14 @@ class GoalCard extends StatelessWidget {
                             ? 'Para chegar no prazo: ${money(p.monthlyNeeded)} por mês, ou ${money(p.monthlyNeeded / 2)} para cada um.'
                             : 'Para chegar no prazo: ${money(p.monthlyNeeded)} por mês.',
                         color: gold,
+                        // atrasada: as saídas (aportar mais, adiar, baratear) com as contas feitas
+                        action: p.status == GoalStatus.umPoucoAtras || p.status == GoalStatus.precisaReforcar
+                            ? TextButton.icon(
+                                onPressed: () => showPlanB(context, s, g),
+                                icon: const Icon(Icons.alt_route, size: 18),
+                                label: const Text('Ver o Plano B'),
+                              )
+                            : null,
                       ),
                     ],
                     if (g.budget != null || g.country != null || d.purchases.any((x) => x.goalId == g.id)) ...[
@@ -392,6 +422,56 @@ class GoalCard extends StatelessWidget {
         ),
         ]),
       ),
+    );
+  }
+}
+
+/// Meta sem prazo: quando ela chega no ritmo dos últimos 3 meses.
+String _noDeadlineText(AppState s, Goal g) {
+  final d = s.data!;
+  final pace = g.personId == null ? s.recentMonthly.values.fold(0.0, (a, b) => a + b) : s.recentMonthly[g.personId] ?? 0;
+  final n = s.paceForecast[g.id];
+  final who = g.isCouple && d.people.length > 1 ? 'de vocês' : g.personId == d.me.id ? 'seu' : 'dela';
+  if (n == null) {
+    if (pace <= 0) return 'Sem prazo: com aportes nos próximos meses, o app mostra quando ela chega.';
+    // na divisão por ordem, as metas com prazo enchem antes
+    return d.goals.length > 1
+        ? 'Sem prazo: no ritmo $who dos últimos 3 meses, as outras metas enchem antes e ela demora mais de 50 anos. '
+            'A ordem muda em Divisão do fundo.'
+        : 'Sem prazo: no ritmo $who dos últimos 3 meses, ela demora mais de 50 anos.';
+  }
+  return 'Sem prazo: no ritmo $who dos últimos 3 meses${discreet.value ? '' : ' (${money(pace)} por mês)'}, chega em ${deadlineBr(_plusMonths(d.today, n))}.';
+}
+
+/// Meta pausada: quando volta, o que acontece até lá e quanto vai pedir depois; dá para retomar agora.
+class _PausedBox extends StatelessWidget {
+  final AppState s;
+  final Goal g;
+  final GoalProgress p;
+  const _PausedBox(this.s, this.g, this.p);
+
+  @override
+  Widget build(BuildContext context) {
+    final d = s.data!;
+    final until = g.pause!.until;
+    final split = g.isCouple && d.people.length > 1;
+    final after = g.deadline == null || p.monthlyNeeded <= 0
+        ? ''
+        : ' Quando voltar: ${money(p.monthlyNeeded)} por mês até ${deadlineBr(g.deadline!)}${split ? ', ou ${money(p.monthlyNeeded / 2)} para cada um' : ''}.';
+    return InfoBox(
+      Icons.pause_circle_outline,
+      'Pausada: volta em ${monthName('$until-01')} de ${until.substring(0, 4)}. Até lá, fica com o que já tem, '
+      'sai do combinado e o dinheiro novo vai para as outras metas.$after',
+      color: Palette.muted(context),
+      action: g.isCouple || g.personId == d.me.id
+          ? TextButton(
+              onPressed: () async {
+                final err = await s.run((api) => api.pauseGoal(g.id));
+                if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+              },
+              child: const Text('Retomar'),
+            )
+          : null,
     );
   }
 }
@@ -412,7 +492,7 @@ class GoalsPage extends StatelessWidget {
           if (visible.isEmpty)
             SectionCard(
               title: 'Nenhuma meta ainda',
-              child: const Text('Crie a primeira meta do casal, por exemplo a reserva de emergência ou uma viagem.'),
+              child: const Text('Crie a primeira meta do casal, por exemplo uma viagem.'),
             ),
           if (visible.length > 1) FundSplitCard(s),
           for (final g in visible) GoalCard(s, g),
@@ -424,6 +504,7 @@ class GoalsPage extends StatelessWidget {
               label: const Text('Nova meta'),
             ),
           ),
+          if (visible.isNotEmpty) GoalTimelineCard(s),
           SimulatorCard(s),
         ],
       ),
@@ -700,6 +781,14 @@ class _GoalEditorState extends State<_GoalEditor> {
   static String _num(double v) => v == 0 ? '' : (v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2).replaceAll('.', ','));
   static double _val(TextEditingController c) => (parseCents(c.text) ?? 0) / 100;
 
+  @override
+  void dispose() {
+    for (final c in [_name, _target, _nights, _people, _lodging, _food, _tours, _flights, _margin]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
   TripBudget get _budget => TripBudget(
     nights: _val(_nights).round().clamp(0, 365),
     people: _val(_people).round().clamp(1, 20),
@@ -744,14 +833,16 @@ class _GoalEditorState extends State<_GoalEditor> {
     _target.text = total <= 0 ? '' : total.ceil().toString();
   }
 
-  late String _deadline = widget.g?.deadline ?? _plusMonths(widget.s.data!.today, 12);
+  // null: sem prazo
+  late String? _deadline = widget.g == null ? _plusMonths(widget.s.data!.today, 12) : widget.g!.deadline;
   late String? _tripDate = widget.g?.tripDate;
   bool get _isTrip => _useBudget || _icon.startsWith('pais:') || _tripDate != null;
 
   Future<void> _pickTripDate() async {
     final now = parseIso(widget.s.data!.today);
     final last = DateTime.utc(now.year + 10);
-    var initial = _tripDate != null ? parseIso(_tripDate!) : DateTime.utc(int.parse(_deadline.substring(0, 4)), int.parse(_deadline.substring(5, 7)), 1);
+    final dl = _deadline ?? _plusMonths(widget.s.data!.today, 12);
+    var initial = _tripDate != null ? parseIso(_tripDate!) : DateTime.utc(int.parse(dl.substring(0, 4)), int.parse(dl.substring(5, 7)), 1);
     if (initial.isBefore(now)) initial = now; // data antiga ou começo do mês atual: o calendário abre em hoje
     if (initial.isAfter(last)) initial = last;
     final picked = await showDatePicker(
@@ -786,9 +877,11 @@ class _GoalEditorState extends State<_GoalEditor> {
     if (g != null) current += s.goalFund(g) + s.purchasedBrl(g) + s.investedFor(g);
     final target = c / 100 * rate;
     if (current >= target) return 'O que já está guardado cobre esta meta.';
-    final left = math.max(0, monthsUntil(d.today, _deadline));
+    final dl = _deadline;
+    if (dl == null) return 'Sem prazo: o cartão mostra quando ela chega, no ritmo dos aportes.';
+    final left = math.max(0, monthsUntil(d.today, dl));
     if (left == 0) return 'O prazo é este mês: faltam ${money(target - current)}.';
-    final when = deadlineBr(_deadline);
+    final when = deadlineBr(dl);
     final m = monthlyContribution(current, target, left, s.monthlyRate);
     if (m <= 0) return 'Só com o rendimento do que já está guardado, chega lá em $when.';
     return _couple && d.people.length > 1
@@ -803,7 +896,7 @@ class _GoalEditorState extends State<_GoalEditor> {
     final today = widget.s.data!.today;
     final effect = _effect();
     final grid = _MonthGrid(
-      value: _deadline,
+      value: _deadline ?? _plusMonths(today, 12),
       first: today.substring(0, 7),
       last: _plusMonths(today, 120),
       onChanged: (m) => setState(() => _deadline = m),
@@ -826,13 +919,20 @@ class _GoalEditorState extends State<_GoalEditor> {
         const SizedBox(height: 8),
         if (_tripDate != null && !_editMonth)
           Row(children: [
-            Expanded(child: Text('Juntar o dinheiro até ${deadlineBr(_deadline)}', style: t.bodyMedium?.copyWith(color: muted))),
+            Expanded(child: Text('Juntar o dinheiro até ${deadlineBr(_deadline ?? _tripDate!.substring(0, 7))}', style: t.bodyMedium?.copyWith(color: muted))),
             TextButton(onPressed: () => setState(() => _editMonth = true), child: const Text('Mudar')),
           ])
         else ...[
           Text(_tripDate == null ? 'Ainda sem data? Escolha só o mês:' : 'Juntar o dinheiro até:', style: t.bodySmall?.copyWith(color: muted)),
           const SizedBox(height: 6),
-          grid,
+          if (_tripDate == null) ...[
+            Wrap(spacing: 8, children: [
+              ChoiceChip(label: const Text('No mês'), selected: _deadline != null, onSelected: (_) => setState(() => _deadline ??= _plusMonths(today, 12))),
+              ChoiceChip(label: const Text('Sem prazo'), selected: _deadline == null, onSelected: (_) => setState(() => _deadline = null)),
+            ]),
+            const SizedBox(height: 8),
+          ],
+          if (_deadline != null || _tripDate != null) grid,
         ],
       ] else ...[
         Wrap(spacing: 8, runSpacing: 4, children: [
@@ -842,9 +942,11 @@ class _GoalEditorState extends State<_GoalEditor> {
               selected: _deadline == _plusMonths(today, n),
               onSelected: (_) => setState(() => _deadline = _plusMonths(today, n)),
             ),
+          // "um dia": o cartão mostra quando ela chega no ritmo dos aportes
+          ChoiceChip(label: const Text('Sem prazo'), selected: _deadline == null, onSelected: (_) => setState(() => _deadline = null)),
         ]),
         const SizedBox(height: 8),
-        grid,
+        if (_deadline != null) grid,
       ],
       if (effect != null) ...[
         const SizedBox(height: 10),
@@ -1023,6 +1125,10 @@ class _GoalEditorState extends State<_GoalEditor> {
                       },
                 child: const Text('Salvar'),
               ),
+              if (widget.g != null && widget.s.goalCurrent(widget.g!) < widget.s.goalTargetBrl(widget.g!)) ...[
+                const SizedBox(height: 8),
+                _pauseButton(context),
+              ],
               if (widget.g != null)
                 TextButton(
                   style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
@@ -1035,6 +1141,24 @@ class _GoalEditorState extends State<_GoalEditor> {
           ),
         ),
       ),
+    );
+  }
+
+  /// Pausar (ou retomar) a meta: fica com o que tem e sai do combinado até voltar.
+  Widget _pauseButton(BuildContext context) {
+    final s = widget.s, g = widget.g!;
+    final paused = g.pausedIn(s.data!.today.substring(0, 7));
+    return OutlinedButton.icon(
+      onPressed: _busy
+          ? null
+          : paused
+          ? () => _do(() => s.run((api) => api.pauseGoal(g.id)))
+          : () async {
+              final done = await showGoalPause(context, s, g);
+              if (done == true && mounted) Navigator.pop(this.context);
+            },
+      icon: Icon(paused ? Icons.play_arrow_outlined : Icons.pause_outlined),
+      label: Text(paused ? 'Retomar a meta agora' : 'Pausar a meta por um tempo'),
     );
   }
 

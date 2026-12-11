@@ -63,10 +63,35 @@ class Movement {
       );
 }
 
+/// Prazo que o servidor guarda para uma meta sem prazo (o banco exige um prazo; este fica depois de todos).
+const noDeadline = '9999-12';
+
+/// Pausa de uma meta: dos meses [since] até antes de [until] (o mês em que ela volta). Durante a pausa a meta fica com a
+/// parte do fundo que tinha ao pausar ([cents]), não recebe dinheiro novo e sai do combinado e do ritmo.
+class GoalPause {
+  final String since, until; // AAAA-MM
+  final int cents;
+  const GoalPause(this.since, this.until, this.cents);
+
+  bool covers(String month) => since.compareTo(month) <= 0 && month.compareTo(until) < 0;
+
+  static GoalPause? parse(Object? raw) {
+    if (raw is! String || raw.isEmpty) return null;
+    try {
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      return GoalPause(j['desde'] as String, j['ate'] as String, (j['centavos'] as num).toInt());
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 class Goal {
   final int id;
   final String owner; // 'casal' ou o id da pessoa
-  final String name, icon, deadline, createdAt;
+  final String name, icon, createdAt;
+  /// Mês do prazo (AAAA-MM); null: meta sem prazo ("um dia").
+  final String? deadline;
   final int targetCents;
   final bool inflationAdjusted;
   /// Moeda do valor da meta (BRL, USD, CLP...).
@@ -81,8 +106,13 @@ class Goal {
   final int? createdBy;
   /// Meta em reais corrigida pelo IPCA ([inflationAdjusted]): mês (AAAA-MM) dos preços do valor guardado.
   final String? inflationSince;
+  /// Pausa (a última que foi marcada), ou null.
+  final GoalPause? pause;
   const Goal(this.id, this.owner, this.name, this.icon, this.targetCents, this.deadline, this.inflationAdjusted, this.createdAt,
-      [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy, this.inflationSince]);
+      [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy, this.inflationSince, this.pause]);
+
+  /// Pausada no mês [month] (AAAA-MM).
+  bool pausedIn(String month) => pause?.covers(month) ?? false;
 
   /// Valor da meta na moeda dela.
   double get target => targetCents / 100;
@@ -98,7 +128,7 @@ class Goal {
         j['nome'] as String,
         j['icone'] as String? ?? 'savings',
         (j['alvo_centavos'] as num).toInt(),
-        j['prazo'] as String,
+        j['prazo'] == noDeadline ? null : j['prazo'] as String,
         j['corrigir_ipca'] == true,
         j['criado_em'] as String? ?? '',
         j['moeda'] as String? ?? 'BRL',
@@ -107,6 +137,7 @@ class Goal {
         CurrencyPlan.parse(j['plano_moeda']),
         (j['criado_por'] as num?)?.toInt(),
         j['ipca_desde'] as String?,
+        GoalPause.parse(j['pausa']),
       );
 }
 

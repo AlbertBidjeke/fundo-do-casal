@@ -374,7 +374,7 @@ class _YearReviewPageState extends State<YearReviewPage> {
                 : f.months == 0
                     ? '${f.goal.name}: chega este mês.'
                     : '${f.goal.name}: chega em ${deadlineBr(monthsFromToday(today, f.months!))}'
-                        '${monthsFromToday(today, f.months!).compareTo(f.goal.deadline) > 0 ? ' (depois do prazo, ${deadlineBr(f.goal.deadline)})' : ''}.',
+                        '${f.goal.deadline != null && monthsFromToday(today, f.months!).compareTo(f.goal.deadline!) > 0 ? ' (depois do prazo, ${deadlineBr(f.goal.deadline!)})' : ''}.',
           ),
       ]),
     );

@@ -424,7 +424,8 @@ class _CurrencyPlanEditorState extends State<_CurrencyPlanEditor> {
   /// Mês antes da viagem (ou o prazo da meta), nunca antes deste mês.
   String _defaultTo() {
     final cur = d.today.substring(0, 7);
-    final trip = widget.g.tripDate?.substring(0, 7) ?? widget.g.deadline;
+    // viagem sem data nem prazo: daqui a um ano
+    final trip = widget.g.tripDate?.substring(0, 7) ?? widget.g.deadline ?? '${int.parse(cur.substring(0, 4)) + 1}${cur.substring(4)}';
     final before = monthsBetween(cur, trip);
     return before.length >= 2 ? before[before.length - 2] : cur;
   }

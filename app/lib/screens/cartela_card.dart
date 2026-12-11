@@ -29,7 +29,8 @@ SavingsCard? currentCard(AppData d) => d.cards.isEmpty ? null : d.cards.last;
 /// Próxima meta do casal que ainda não passou do prazo (a cartela ajuda ela).
 Goal? _nextCoupleGoal(AppData d) {
   final month = d.today.substring(0, 7);
-  final list = d.goals.where((g) => g.isCouple && g.deadline.compareTo(month) >= 0).toList()..sort((a, b) => a.deadline.compareTo(b.deadline));
+  final list = d.goals.where((g) => g.isCouple && g.deadline != null && g.deadline!.compareTo(month) >= 0 && !g.pausedIn(month)).toList()
+    ..sort((a, b) => a.deadline!.compareTo(b.deadline!));
   return list.firstOrNull;
 }
 
@@ -274,7 +275,7 @@ class _CartelaCardState extends State<CartelaCard> {
         Text(
           [
             discreet.value ? '$done de $n casas riscadas' : '${cents(card.markedCents)} de ${cents(card.totalCents)} · $done de $n casas',
-            if (goal != null && !card.complete) 'até ${deadlineBr(goal.deadline)}',
+            if (goal != null && goal.deadline != null && !card.complete) 'até ${deadlineBr(goal.deadline!)}',
           ].join(' · '),
           style: numStyle(t.bodyMedium, weight: FontWeight.w500, color: muted),
         ),
@@ -357,9 +358,9 @@ class _NewCartelaState extends State<_NewCartela> {
     final t = Theme.of(context).textTheme;
     final muted = Palette.muted(context);
     final month = d.today.substring(0, 7);
-    final goals = d.goals.where((g) => g.isCouple && g.deadline.compareTo(month) >= 0).toList();
+    final goals = d.goals.where((g) => g.isCouple && g.deadline != null && g.deadline!.compareTo(month) >= 0 && !g.pausedIn(month)).toList();
     final goal = goals.where((g) => g.id == _goalId).firstOrNull;
-    final months = goal == null ? 0 : monthsUntil(d.today, goal.deadline) + 1;
+    final months = goal == null ? 0 : monthsUntil(d.today, goal.deadline!) + 1;
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(24, 0, 24, 24 + MediaQuery.of(context).viewInsets.bottom),
@@ -397,7 +398,7 @@ class _NewCartelaState extends State<_NewCartela> {
               if (goal != null && months > 0) ...[
                 const SizedBox(height: 8),
                 Text(
-                  'Até ${deadlineBr(goal.deadline)}: uns ${cents(((_total / months) * 100).round())} por mês a mais.',
+                  'Até ${deadlineBr(goal.deadline!)}: uns ${cents(((_total / months) * 100).round())} por mês a mais.',
                   style: t.bodySmall?.copyWith(color: muted),
                 ),
               ],

@@ -42,6 +42,13 @@ class Native {
     await _ch.invokeMethod<bool>('setDeadlines', {'lista': list});
   }
 
+  /// Widget da tela inicial: o nome da viagem (ou da meta), a data da ida ou o mês do prazo e a % da meta.
+  /// Sem valores. Vazio: o widget convida a abrir o app.
+  static Future<void> setWidget(Map<String, Object?> data) async {
+    if (!available) return;
+    await _ch.invokeMethod<bool>('setWidget', data);
+  }
+
   /// Atalho do ícone que abriu o app: "aporte", "moeda", "conversor" ou null. (consome o aviso)
   static Future<String?> openedFromShortcut() async {
     if (!available) return null;
