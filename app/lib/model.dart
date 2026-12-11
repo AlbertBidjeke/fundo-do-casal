@@ -79,8 +79,10 @@ class Goal {
   final CurrencyPlan? currencyPlan;
   /// Quem criou a meta (null nas metas antigas).
   final int? createdBy;
+  /// Meta em reais corrigida pelo IPCA ([inflationAdjusted]): mês (AAAA-MM) dos preços do valor guardado.
+  final String? inflationSince;
   const Goal(this.id, this.owner, this.name, this.icon, this.targetCents, this.deadline, this.inflationAdjusted, this.createdAt,
-      [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy]);
+      [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy, this.inflationSince]);
 
   /// Valor da meta na moeda dela.
   double get target => targetCents / 100;
@@ -104,6 +106,7 @@ class Goal {
         j['ida'] as String?,
         CurrencyPlan.parse(j['plano_moeda']),
         (j['criado_por'] as num?)?.toInt(),
+        j['ipca_desde'] as String?,
       );
 }
 

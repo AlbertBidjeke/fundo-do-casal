@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../calc.dart';
 import '../format.dart';
@@ -225,21 +226,50 @@ class AportesCalendarCard extends StatelessWidget {
 }
 
 /// Ganho acima da inflação: Tesouro Reserva (Selic) × IPCA no ano, em % e no dinheiro do fundo.
-class InflationCard extends StatelessWidget {
+class InflationCard extends StatefulWidget {
   final AppState s;
   const InflationCard(this.s, {super.key});
+  @override
+  State<InflationCard> createState() => _InflationCardState();
+}
+
+class _InflationCardState extends State<InflationCard> {
+  static const _key = 'inflacao_12_meses';
+  bool _twelve = false; // "12 meses" (false: "No ano"); a escolha fica guardada no celular
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted && (p.getBool(_key) ?? false)) setState(() => _twelve = true);
+    });
+  }
+
+  void _pick(bool twelve) {
+    setState(() => _twelve = twelve);
+    SharedPreferences.getInstance().then((p) => p.setBool(_key, twelve));
+  }
 
   @override
   Widget build(BuildContext context) {
+    final s = widget.s;
     final d = s.data!, selic = s.selic;
     if (selic == null) return const SizedBox.shrink();
-    final r = inflationYear(d, selic, s.portfolio);
+    final year = inflationYear(d, selic, s.portfolio);
+    // 12 meses: só quando é diferente do ano (de fevereiro em diante, quando o ano tem poucos meses de IPCA)
+    final twelve = inflation12Months(d, selic, s.portfolio);
+    final choice = year != null && twelve != null && twelve.from != year.from;
+    final r = choice && _twelve ? twelve : year ?? twelve;
     if (r == null) return const SizedBox.shrink();
     final t = Theme.of(context).textTheme;
     final muted = Palette.muted(context);
     final gold = Palette.gold(context);
     final top = math.max(r.selic, r.ipca).abs();
-    final period = r.to.endsWith('-01') ? 'janeiro de ${r.year}' : 'jan a ${monthName('${r.to}-01').substring(0, 3)} de ${r.year}';
+    final period = !r.yearToDate
+        ? '${monthShort('${r.from}-01')} a ${monthShort('${r.to}-01')}'
+        : r.to.endsWith('-01')
+        ? 'janeiro de ${r.year}'
+        : 'jan a ${monthName('${r.to}-01').substring(0, 3)} de ${r.year}';
     Widget bar(String label, double v, Color color) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(children: [
@@ -265,6 +295,13 @@ class InflationCard extends StatelessWidget {
       title: 'Acima da inflação',
       trailing: Text(period, style: t.labelMedium?.copyWith(color: muted)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (choice) ...[
+          Wrap(spacing: 8, children: [
+            ChoiceChip(label: const Text('No ano'), visualDensity: VisualDensity.compact, selected: !_twelve, onSelected: (_) => _pick(false)),
+            ChoiceChip(label: const Text('12 meses'), visualDensity: VisualDensity.compact, selected: _twelve, onSelected: (_) => _pick(true)),
+          ]),
+          const SizedBox(height: 10),
+        ],
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Text(pct(r.real, sign: true), style: numStyle(t.headlineMedium)),
           const SizedBox(width: 8),

@@ -116,6 +116,11 @@ class _ReadjustCardState extends State<ReadjustCard> {
           const SizedBox(height: 10),
           InfoBox(Icons.flight_takeoff, effect, color: Palette.gold(context)),
         ],
+        // metas marcadas para acompanhar a inflação: a correção de janeiro é automática
+        if (widget.s.data!.goals.any((g) => g.inflationAdjusted && g.currency == 'BRL' && widget.s.goalInflation(g) > 1)) ...[
+          const SizedBox(height: 10),
+          Text('As metas em reais marcadas para acompanhar a inflação já subiram sozinhas.', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
+        ],
         const SizedBox(height: 12),
         Row(children: [
           Expanded(

@@ -14,6 +14,7 @@ import 'destination.dart';
 import 'format.dart';
 import 'native.dart';
 import 'plan.dart';
+import 'seen.dart';
 import 'screens/aporte_sheet.dart';
 import 'screens/converter.dart';
 import 'screens/currencies.dart';
@@ -28,9 +29,11 @@ import 'screens/trip_page.dart';
 import 'milestones.dart';
 import 'model.dart';
 import 'state.dart';
+import 'summary.dart' show summaryMonth;
 import 'theme.dart';
 import 'trip.dart';
 import 'update.dart';
+import 'year_review.dart' show reviewTileYear;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,6 +41,7 @@ Future<void> main() async {
   final prefs = await SharedPreferences.getInstance();
   discreet.value = prefs.getBool('discreto_padrao') ?? false;
   destinationMode.value = DestinationMode.values.asNameMap()[prefs.getString(destinationPrefKey)] ?? DestinationMode.auto;
+  await seen.load();
   runApp(const FundoApp());
 }
 
@@ -180,7 +184,8 @@ class Home extends StatefulWidget {
 }
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
-  int _tab = 0;
+  String _tab = 'carteiras'; // aba aberta, pelo id: a posição muda quando a outra pessoa entra
+  bool _partnerView = false; // na aba Carteiras: a carteira da outra pessoa (false: a minha)
   bool _fabWide = true; // "Registrar" com texto; vira só "+" enquanto a pessoa rola a tela para baixo
   String? _shortcut; // atalho do ícone que chegou antes dos dados (aporte e moeda precisam deles)
   late final Future<OfflineCopy?> _offline = OfflineCopy.load(); // destino guardado, para as dicas sem internet
@@ -193,6 +198,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     s.addListener(_changed);
     discreet.addListener(_changed);
     destination.addListener(_changed);
+    seen.addListener(_changed);
     _boot();
   }
 
@@ -202,6 +208,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     s.removeListener(_changed);
     discreet.removeListener(_changed);
     destination.removeListener(_changed);
+    seen.removeListener(_changed);
     super.dispose();
   }
 
@@ -280,7 +287,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final d = s.data!;
     final trips = d.goals.where((g) => isAbroad(g) && TripStatus(s, g).daysLeft >= 0).toList();
     if (trips.isEmpty) {
-      setState(() => _tab = d.partner == null ? 2 : 3); // aba Metas
+      setState(() => _tab = 'metas');
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Crie uma meta de viagem para o exterior para registrar compras de moeda.')));
       return;
     }
@@ -366,28 +373,56 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       );
     }
     final partner = d.partner;
-    final pages = <(String, IconData, IconData, Widget)>[
-      ('Eu', Icons.person_outline, Icons.person, PersonPage(s, d.me)),
-      if (partner != null) (cap(partner.name), Icons.favorite_outline, Icons.favorite, PersonPage(s, partner)),
-      ('Casal', Icons.people_outline, Icons.people, CouplePage(s)),
-      ('Metas', Icons.flag_outlined, Icons.flag, GoalsPage(s)),
-      ('Moedas', Icons.currency_exchange_outlined, Icons.currency_exchange, CurrenciesPage(s)),
+    final shown = partner != null && _partnerView ? partner : d.me;
+    final pages = <({String id, String label, IconData icon, IconData selected, String title, Widget page})>[
+      // as duas carteiras numa aba só, com a escolha em cima (com uma aba para cada pessoa, seis abas não cabiam)
+      (
+        id: 'carteiras',
+        label: partner == null ? 'Eu' : 'Carteiras',
+        icon: partner == null ? Icons.person_outline : Icons.account_balance_wallet_outlined,
+        selected: partner == null ? Icons.person : Icons.account_balance_wallet,
+        title: shown.id == d.me.id ? 'Olá, ${cap(d.me.name)}' : 'Carteira de ${cap(shown.name)}',
+        page: WalletsPage(s, shown, (v) => setState(() => _partnerView = v)),
+      ),
+      (id: 'casal', label: 'Casal', icon: Icons.people_outline, selected: Icons.people, title: 'Juntos', page: CouplePage(s)),
+      // desafios e conquistas (sequência, desafio do mês, cartela, calendário, marcos); o dinheiro e os relatórios dele
+      // (resumo do mês, retrospectiva, inflação) ficam no Casal. Nome curto: cada aba tem uns 72 pontos de largura
+      // num celular de 360, e nome comprido quebra em duas linhas
+      (
+        id: 'desafios',
+        label: 'Desafios',
+        icon: Icons.emoji_events_outlined,
+        selected: Icons.emoji_events,
+        title: 'Desafios e conquistas',
+        page: ChallengesPage(s),
+      ),
+      (id: 'metas', label: 'Metas', icon: Icons.flag_outlined, selected: Icons.flag, title: 'Metas', page: GoalsPage(s)),
+      (
+        id: 'moedas',
+        label: 'Moedas',
+        icon: Icons.currency_exchange_outlined,
+        selected: Icons.currency_exchange,
+        title: 'Moedas da viagem',
+        page: CurrenciesPage(s),
+      ),
     ];
-    final tab = _tab.clamp(0, pages.length - 1);
+    // bolinhas, sem valores: resumo do mês ou retrospectiva que ainda não foram abertos neste celular, e desafio de
+    // um mês que já passou esperando a resposta ("Como foi?")
+    final summary = summaryMonth(d), review = reviewTileYear(d);
+    final month = d.today.substring(0, 7);
+    final dots = {
+      'casal': (summary != null && seen.newSummary(summary)) || (review != null && seen.newReview(review)),
+      'desafios': d.challenges.any((c) => c.active && c.month.compareTo(month) < 0),
+    };
+    final found = pages.indexWhere((p) => p.id == _tab);
+    final tab = found < 0 ? 0 : found;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    final titles = <String>[
-      'Olá, ${cap(d.me.name)}',
-      if (partner != null) 'Carteira de ${cap(partner.name)}',
-      'Juntos',
-      'Metas',
-      'Moedas da viagem',
-    ];
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 68,
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(_caption(), style: Theme.of(context).textTheme.labelMedium?.copyWith(color: muted, letterSpacing: 0.4)),
-          Text(titles[tab], style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 22)),
+          Text(pages[tab].title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 22)),
         ]),
         actions: [
           IconButton(
@@ -431,11 +466,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               if (n.metrics.axis == Axis.vertical && wide != _fabWide) setState(() => _fabWide = wide);
               return false;
             },
-            child: pages[tab].$4,
+            child: pages[tab].page,
           ),
         ),
       ]),
-      floatingActionButton: pages[tab].$1 == 'Moedas'
+      floatingActionButton: pages[tab].id == 'moedas'
           ? FloatingActionButton.extended(
               tooltip: 'Converter um valor para reais',
               isExtended: _fabWide,
@@ -453,10 +488,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) => setState(() {
-          _tab = i;
+          _tab = pages[i].id;
           _fabWide = true;
         }),
-        destinations: [for (final p in pages) NavigationDestination(icon: Icon(p.$2), selectedIcon: Icon(p.$3), label: p.$1)],
+        destinations: [
+          for (final p in pages)
+            NavigationDestination(
+              icon: Badge(isLabelVisible: dots[p.id] ?? false, child: Icon(p.icon)),
+              selectedIcon: Badge(isLabelVisible: dots[p.id] ?? false, child: Icon(p.selected)),
+              label: p.label,
+              tooltip: dots[p.id] ?? false ? '${p.label} · novidade' : null,
+            ),
+        ],
       ),
     );
   }

@@ -8,6 +8,7 @@ import '../currency.dart';
 import '../deadline.dart';
 import '../format.dart';
 import '../help.dart';
+import '../inflation.dart' show firstGoalCorrection;
 import '../model.dart';
 import '../photos.dart';
 import '../state.dart';
@@ -232,6 +233,13 @@ class GoalCard extends StatelessWidget {
     final view = s.viewOf(g);
     final ownView = view == g.currency || (g.currency != 'BRL' && s.rate(g.currency) == null);
     String show(double v, String code) => discreet.value && code != 'BRL' ? '$code ••••' : code == 'BRL' ? money(v) : inCurrency(v, code);
+    final target = s.goalTarget(g); // na moeda da meta, com a correção pelo IPCA
+    final ipcaBase = s.goalInflationBase(g); // mês dos preços do valor (null: meta sem correção)
+    final ipcaNote = ipcaBase == null
+        ? ''
+        : target > g.target
+            ? ' · ${money(g.target)} + IPCA'
+            : ' · + IPCA em ${deadlineBr(firstGoalCorrection(ipcaBase))}';
     final hasPhoto = d.photos.containsKey(g.id);
     // nome da meta: em cima da foto (letras brancas) ou no cartão
     Widget titleRow({required bool onPhoto}) {
@@ -335,10 +343,10 @@ class GoalCard extends StatelessWidget {
                               ]),
                               Text(
                                 !ownView
-                                    ? 'de ${show(s.brlToView(g, p.target), view)} · meta em ${show(g.target, g.currency)}'
+                                    ? 'de ${show(s.brlToView(g, p.target), view)} · meta em ${show(target, g.currency)}'
                                     : view != 'BRL'
-                                    ? 'de ${show(g.target, view)} · hoje ≈ ${money(p.target)}'
-                                    : 'de ${money(g.target)}',
+                                    ? 'de ${show(target, view)} · hoje ≈ ${money(p.target)}'
+                                    : 'de ${money(target)}$ipcaNote',
                                 style: numStyle(t.bodySmall, weight: FontWeight.w400, color: Palette.muted(context)),
                               ),
                             ],
@@ -670,7 +678,11 @@ class _GoalEditor extends StatefulWidget {
 
 class _GoalEditorState extends State<_GoalEditor> {
   late final _name = TextEditingController(text: widget.g?.name ?? '');
-  late final _target = TextEditingController(text: widget.g == null ? '' : (widget.g!.targetCents / 100).toStringAsFixed(0));
+  // meta corrigida pelo IPCA: o campo mostra o valor de hoje; salvar sem mexer nele mantém o valor guardado e o mês dele
+  // (o texto de abertura sai da meta, não do campo: o campo muda enquanto a pessoa digita)
+  late final String _shown = widget.g == null ? '' : widget.s.goalTarget(widget.g!).toStringAsFixed(0);
+  late final _target = TextEditingController(text: _shown);
+  late bool _inflation = widget.g?.inflationAdjusted ?? false;
   late String _icon = widget.g?.icon ?? 'savings';
   late bool _couple = widget.g?.isCouple ?? true;
   late String _currency = widget.g?.currency ?? 'BRL';
@@ -891,6 +903,7 @@ class _GoalEditorState extends State<_GoalEditor> {
               TextField(
                 controller: _target,
                 readOnly: _useBudget,
+                onChanged: (_) => setState(() {}), // os avisos de quanto por mês e da inflação acompanham o valor
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
                   labelText: _useBudget ? 'Valor da meta (pelo orçamento)' : 'Valor da meta',
@@ -908,6 +921,15 @@ class _GoalEditorState extends State<_GoalEditor> {
                 }),
               ),
               if (_useBudget) _budgetFields(context),
+              // só meta em reais digitada (com orçamento, o valor já vem das contas da viagem)
+              if (_currency == 'BRL' && !_useBudget)
+                SwitchListTile(
+                  value: _inflation,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Corrigir pela inflação (IPCA)'),
+                  subtitle: Text(_inflationNote()),
+                  onChanged: (v) => setState(() => _inflation = v),
+                ),
               if (_currency != 'BRL')
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -977,18 +999,24 @@ class _GoalEditorState extends State<_GoalEditor> {
                           setState(() => _error = 'Preencha o nome e o valor da meta.');
                           return;
                         }
+                        final g = widget.g;
+                        final adjust = _inflation && _currency == 'BRL' && !_useBudget;
+                        // valor sem mexer numa meta já corrigida: guarda o valor e o mês de antes (a correção continua de lá)
+                        final keep = adjust && g != null && g.inflationAdjusted && g.currency == 'BRL' && c == parseCents(_shown);
                         _do(
                           () => widget.s.run(
                             (api) => api.saveGoal(
-                              id: widget.g?.id,
+                              id: g?.id,
                               name: _name.text.trim(),
                               icon: _icon,
-                              targetCents: c,
+                              targetCents: keep ? g.targetCents : c,
                               deadline: _deadline,
                               couple: _couple,
                               currency: _currency,
                               budget: _useBudget ? _budget.toJson() : null,
                               tripDate: _tripDate,
+                              inflationAdjusted: adjust,
+                              inflationSince: !adjust ? null : keep ? widget.s.goalInflationBase(g) : widget.s.data!.today.substring(0, 7),
                             ),
                           ),
                         );
@@ -1008,6 +1036,20 @@ class _GoalEditorState extends State<_GoalEditor> {
         ),
       ),
     );
+  }
+
+  /// Explicação da correção pelo IPCA: quanto a meta já subiu, se já passou um janeiro, ou quando sobe a primeira vez.
+  String _inflationNote() {
+    final g = widget.g;
+    final base = g == null ? null : widget.s.goalInflationBase(g);
+    final f = g == null ? 1.0 : widget.s.goalInflation(g);
+    if (g != null && base != null && f > 1) {
+      return 'Começou em ${money(g.target)} em ${deadlineBr(base)} e já subiu ${pct(f - 1)} com o IPCA. Todo janeiro sobe de novo.';
+    }
+    // ao salvar, o valor vale em preços deste mês, a não ser numa meta já corrigida que fica com o valor de antes
+    final from = base != null && parseCents(_target.text) == parseCents(_shown) ? base : widget.s.data!.today.substring(0, 7);
+    return 'Todo janeiro o valor sobe com a inflação do ano que acabou, para a meta continuar comprando o mesmo. '
+        'A primeira vez é em janeiro de ${firstGoalCorrection(from).substring(0, 4)}.'; // por extenso: "jan/2028" quebrava na barra
   }
 
   /// País com moeda que perde valor rápido (inflação alta): explica o dólar ou sugere trocar.

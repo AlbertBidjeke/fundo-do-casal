@@ -2,15 +2,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../currency.dart';
 import '../format.dart';
+import '../seen.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import '../year_review.dart';
 import 'summary_sheet.dart';
 
-void openYearReview(BuildContext context, AppState s, [int? year]) => Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => YearReviewPage(s, year ?? revealedReviewYear(s.data!.today))),
-    );
+void openYearReview(BuildContext context, AppState s, [int? year]) {
+  final y = year ?? revealedReviewYear(s.data!.today);
+  seen.openedReview(y);
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => YearReviewPage(s, y)));
+}
 
 /// Atalho na tela do casal, de 15 de dezembro (quando a retrospectiva do ano é liberada) até o fim de janeiro.
 class YearReviewTile extends StatelessWidget {
@@ -21,9 +24,8 @@ class YearReviewTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final d = s.data!;
     final month = d.today.substring(5, 7);
-    if (month != '01' && d.today.substring(5, 10).compareTo('12-15') < 0) return const SizedBox.shrink();
-    final year = revealedReviewYear(d.today);
-    if (!reviewYears(d).contains(year)) return const SizedBox.shrink();
+    final year = reviewTileYear(d);
+    if (year == null) return const SizedBox.shrink();
     final t = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
@@ -46,7 +48,10 @@ class YearReviewTile extends StatelessWidget {
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Retrospectiva $year', style: t.titleMedium?.copyWith(color: Colors.white)),
+                    Row(children: [
+                      Flexible(child: Text('Retrospectiva $year', style: t.titleMedium?.copyWith(color: Colors.white))),
+                      if (seen.newReview(year)) const NewBadge(),
+                    ]),
                     Text(month == '12' ? 'O ano do casal em números (parcial até o dia 31)' : 'O ano do casal em números',
                         style: t.bodySmall?.copyWith(color: Colors.white70)),
                   ]),

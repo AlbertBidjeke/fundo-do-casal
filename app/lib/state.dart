@@ -11,6 +11,7 @@ import 'calc.dart';
 import 'currency.dart';
 import 'destination.dart';
 import 'fund_split.dart';
+import 'inflation.dart';
 import 'investments.dart';
 import 'model.dart';
 import 'native.dart';
@@ -223,8 +224,23 @@ class AppState extends ChangeNotifier {
   /// Reais por 1 unidade da moeda (1 para BRL; null se ainda não há cotação).
   double? rate(String code) => code == 'BRL' ? 1 : data?.rates[code];
 
+  /// Mês (AAAA-MM) dos preços do valor de uma meta corrigida pelo IPCA (meta antiga, sem ele: o mês em que foi
+  /// criada); null se a meta não é corrigida.
+  String? goalInflationBase(Goal g) => !g.inflationAdjusted || g.currency != 'BRL'
+      ? null
+      : g.inflationSince ?? (g.createdOn.length >= 7 ? g.createdOn.substring(0, 7) : null);
+
+  /// Quanto a meta subiu com o IPCA (1: sem correção, ou ainda nenhum janeiro desde que o valor foi digitado).
+  double goalInflation(Goal g) {
+    final d = data, since = goalInflationBase(g);
+    return d == null || since == null ? 1 : goalInflationFactor(since: since, today: d.today, ipca: d.ipca);
+  }
+
+  /// Valor da meta na moeda dela, já com a correção pelo IPCA.
+  double goalTarget(Goal g) => correctedCents(g.targetCents, goalInflation(g)) / 100;
+
   /// Valor da meta convertido para reais pela cotação de hoje.
-  double goalTargetBrl(Goal g) => g.target * (rate(g.currency) ?? 1);
+  double goalTargetBrl(Goal g) => goalTarget(g) * (rate(g.currency) ?? 1);
 
   /// Moeda em que cada meta aparece na tela (escolha de cada um, guardada no celular). Padrão: a moeda da meta.
   final Map<int, String> _goalViews = {};

@@ -22,7 +22,9 @@ class NextMilestone {
   final String title;
   final double progress; // 0..1
   final String hint;
-  const NextMilestone(this.title, this.progress, this.hint);
+  /// Quando chega lá no ritmo dos últimos 3 meses ("fevereiro"), ou null sem esse ritmo.
+  final String? when;
+  const NextMilestone(this.title, this.progress, this.hint, [this.when]);
 }
 
 class MilestoneBoard {
@@ -105,8 +107,24 @@ MilestoneBoard milestones(AppState s) {
   final nextStep = _valueSteps.where((v) => v > now).firstOrNull;
   final next = nextStep == null
       ? null
-      : NextMilestone('${roundMoney(nextStep)} juntos', (now / nextStep).clamp(0, 1).toDouble(), 'Faltam ${money(nextStep - now)}');
+      : NextMilestone(
+          '${roundMoney(nextStep)} juntos',
+          (now / nextStep).clamp(0, 1).toDouble(),
+          'Faltam ${money(nextStep - now)}',
+          reachMonth(d.today, now, nextStep, recentPace(d.movements, d.today), s.monthlyRate),
+        );
   return MilestoneBoard(done, next);
+}
+
+/// Mês em que o fundo chega em [target] com [pace] de aportes por mês e o rendimento [rate]: "fevereiro", ou
+/// "fevereiro de 2028" a partir de 12 meses. null sem ritmo ou se passa de 10 anos.
+String? reachMonth(String today, double now, double target, double pace, double rate) {
+  if (pace <= 0) return null;
+  final n = monthsToReach(now, target, pace, rate);
+  if (n == null || n > 120) return null;
+  final t = parseIso(today);
+  final at = isoDate(DateTime.utc(t.year, t.month + n, 1));
+  return n <= 11 ? monthName(at) : '${monthName(at)} de ${at.substring(0, 4)}';
 }
 
 const _seenKey = 'marcos_vistos';

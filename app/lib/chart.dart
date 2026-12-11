@@ -54,14 +54,17 @@ double? chartX(List<Snapshot> pts, String date) {
 }
 
 /// Evolução patrimonial em degraus (um degrau por mês). Em cima, o valor do mês sob o dedo (ou de hoje).
-/// Opcional: saques marcados no dia certo, a meta com a projeção no ritmo atual e, no casal, uma faixa por pessoa.
+/// Opcional: saques marcados no dia certo, a meta com a projeção no ritmo atual e, no casal, uma faixa por pessoa e
+/// a linha da inflação.
 class EvolutionChart extends StatefulWidget {
   final List<Snapshot> points;
   final Color? color;
   final List<ChartMark> marks;
   final ChartGoal? goal;
   final List<ChartLayer> layers;
-  const EvolutionChart(this.points, {super.key, this.color, this.marks = const [], this.goal, this.layers = const []});
+  /// No casal: quanto o dinheiro precisaria valer em cada ponto só para acompanhar a inflação (aportes corrigidos).
+  final List<double>? inflation;
+  const EvolutionChart(this.points, {super.key, this.color, this.marks = const [], this.goal, this.layers = const [], this.inflation});
 
   @override
   State<EvolutionChart> createState() => _EvolutionChartState();
@@ -96,6 +99,8 @@ class _EvolutionChartState extends State<EvolutionChart> {
           ChartLayer(l.name, l.color, l.points.sublist(start)),
     ];
     final stacked = layers.isNotEmpty;
+    // linha da inflação: só no casal (no gráfico de uma pessoa, a linha tracejada já é o "Se sacar")
+    final infl = stacked && widget.inflation?.length == all.length ? widget.inflation!.sublist(start) : null;
     final last = pts.length - 1;
     final today = all.last.date;
 
@@ -109,6 +114,7 @@ class _EvolutionChartState extends State<EvolutionChart> {
 
     final inv = widget.color ?? cs.primary, earn = Palette.gold(context), net = Palette.muted(context);
     final projColor = earn.withValues(alpha: 0.85);
+    final inflColor = cs.onSurface.withValues(alpha: 0.62);
     double stackAt(int i, int upTo) => [for (var k = 0; k <= upTo; k++) layers[k].points[i].gross].fold(0.0, (a, b) => a + b);
 
     var maxY = 0.0;
@@ -117,6 +123,9 @@ class _EvolutionChartState extends State<EvolutionChart> {
     }
     for (final p in proj) {
       maxY = math.max(maxY, p.total);
+    }
+    for (final v in infl ?? const <double>[]) {
+      maxY = math.max(maxY, v);
     }
     if (goal != null && goal.level > 0) maxY = math.max(maxY, goal.level);
     if (maxY <= 0) maxY = 1;
@@ -192,6 +201,16 @@ class _EvolutionChartState extends State<EvolutionChart> {
             getDotPainter: (_, _, _, _) => FlDotCirclePainter(radius: 4, color: Palette.card(context), strokeWidth: 2, strokeColor: earn),
           ),
         ),
+      if (infl != null)
+        LineChartBarData(
+          spots: spots((i) => infl[i]),
+          isStepLineChart: true,
+          lineChartStepData: steps,
+          color: inflColor,
+          barWidth: 1.6,
+          dashArray: const [5, 4],
+          dotData: const FlDotData(show: false),
+        ),
       // Cópias invisíveis das faixas de baixo, com o degrau do lado contrário: para pintar entre duas linhas,
       // o fl_chart percorre a de baixo de trás para frente, e sem isso o degrau cai no lugar errado.
       for (var k = 0; k < layers.length - 1; k++)
@@ -220,7 +239,7 @@ class _EvolutionChartState extends State<EvolutionChart> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _header(context, pts, layers, proj, sel, last, monthAt),
+        _header(context, pts, layers, proj, sel, last, monthAt, infl),
         if (periods.length > 1) ...[
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: [
@@ -343,6 +362,7 @@ class _EvolutionChartState extends State<EvolutionChart> {
               for (final l in layers) ChartLegend(l.color, l.name),
             if (goal != null && goal.level > 0) ChartLegend(earn, 'Meta', dashed: true),
             if (proj.length > 1) ChartLegend(projColor, 'No ritmo atual', dotted: true),
+            if (infl != null) ChartLegend(inflColor, 'Aportes + inflação', dashed: true),
           ],
         ),
         if (goal != null && goal.level > 0) ...[
@@ -424,6 +444,7 @@ class _EvolutionChartState extends State<EvolutionChart> {
     int i,
     int last,
     String Function(int) monthAt,
+    List<double>? infl,
   ) {
     final t = Theme.of(context).textTheme;
     final muted = Palette.muted(context);
@@ -440,7 +461,12 @@ class _EvolutionChartState extends State<EvolutionChart> {
       value = money(p.gross);
       stats = layers.isEmpty
           ? [('Colocado', money(p.invested), null), ('Rendeu', money(p.earnings), null), ('Se sacar', money(p.net), null)]
-          : [for (final l in layers) (l.name, money(l.points[i].gross), l.color), ('Rendeu', money(p.earnings), null)];
+          : [
+              for (final l in layers) (l.name, money(l.points[i].gross), l.color),
+              ('Rendeu', money(p.earnings), null),
+              // acima (ou abaixo) da linha da inflação, desde o começo, antes do imposto
+              if (infl != null) ('Ganho real', money(p.gross - infl[i]), null),
+            ];
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(title, style: t.labelMedium?.copyWith(color: muted)),

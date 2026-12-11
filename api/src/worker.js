@@ -335,21 +335,27 @@ async function salvarMeta(req, env, eu, id) {
   const prazo = String(b.prazo || '');
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(prazo)) throw new Erro(400, 'Prazo inválido (use AAAA-MM)');
   const dono = b.dono === 'casal' || b.dono === undefined ? 'casal' : String(eu.id);
-  const ipca = b.corrigir_ipca ? 1 : 0;
   const moeda = b.moeda === undefined || b.moeda === 'BRL' ? 'BRL' : MOEDAS.includes(b.moeda) ? b.moeda : null;
   if (!moeda) throw new Erro(400, 'Moeda inválida');
   const orcamento = limparOrcamento(b.orcamento);
   const ida = b.ida ? dataValida(b.ida) : null;
+  // Correção pelo IPCA (só metas em reais): o valor vale em preços do mês ipca_desde e o app soma a inflação de
+  // cada ano que acaba. O app manda o mês (o de antes, se o valor não mudou); app antigo, sem o campo, não muda a escolha.
+  const mes = hojeBR().slice(0, 7);
+  const desdeDoApp = typeof b.ipca_desde === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(b.ipca_desde) && b.ipca_desde <= mes ? b.ipca_desde : null;
   if (id) {
-    const atual = await env.DB.prepare('SELECT dono FROM metas WHERE id = ?').bind(id).first();
+    const atual = await env.DB.prepare('SELECT dono, alvo_centavos, corrigir_ipca, ipca_desde FROM metas WHERE id = ?').bind(id).first();
     if (!atual) throw new Erro(404, 'Meta não encontrada');
     if (atual.dono !== 'casal' && atual.dono !== String(eu.id)) throw new Erro(403, 'Meta de outra pessoa');
-    await env.DB.prepare('UPDATE metas SET nome = ?, icone = ?, alvo_centavos = ?, prazo = ?, corrigir_ipca = ?, dono = ?, moeda = ?, orcamento = ?, ida = ? WHERE id = ?')
-      .bind(nome, icone, alvo, prazo, ipca, dono, moeda, orcamento, ida, id).run();
+    const ipca = moeda === 'BRL' && (b.corrigir_ipca === undefined ? !!atual.corrigir_ipca : !!b.corrigir_ipca) ? 1 : 0;
+    const desde = !ipca ? null : desdeDoApp ?? (atual.corrigir_ipca && atual.alvo_centavos === alvo && atual.ipca_desde ? atual.ipca_desde : mes);
+    await env.DB.prepare('UPDATE metas SET nome = ?, icone = ?, alvo_centavos = ?, prazo = ?, corrigir_ipca = ?, ipca_desde = ?, dono = ?, moeda = ?, orcamento = ?, ida = ? WHERE id = ?')
+      .bind(nome, icone, alvo, prazo, ipca, desde, dono, moeda, orcamento, ida, id).run();
     return json({ id });
   }
-  const r = await env.DB.prepare('INSERT INTO metas (dono, nome, icone, alvo_centavos, prazo, corrigir_ipca, moeda, orcamento, ida, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
-    .bind(dono, nome, icone, alvo, prazo, ipca, moeda, orcamento, ida, eu.id).first();
+  const ipca = moeda === 'BRL' && b.corrigir_ipca ? 1 : 0;
+  const r = await env.DB.prepare('INSERT INTO metas (dono, nome, icone, alvo_centavos, prazo, corrigir_ipca, ipca_desde, moeda, orcamento, ida, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
+    .bind(dono, nome, icone, alvo, prazo, ipca, ipca ? desdeDoApp ?? mes : null, moeda, orcamento, ida, eu.id).first();
   return json({ id: r.id }, 201);
 }
 

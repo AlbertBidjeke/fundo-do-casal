@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS metas (
   icone TEXT NOT NULL DEFAULT 'savings',
   alvo_centavos INTEGER NOT NULL CHECK (alvo_centavos > 0),
   prazo TEXT NOT NULL,                      -- AAAA-MM
-  corrigir_ipca INTEGER NOT NULL DEFAULT 0,
+  corrigir_ipca INTEGER NOT NULL DEFAULT 0,  -- metas em reais: o valor sobe todo janeiro com a inflação (IPCA)
+  ipca_desde TEXT,                          -- AAAA-MM dos preços do valor da meta (a correção conta dali em diante)
   moeda TEXT NOT NULL DEFAULT 'BRL',        -- moeda do valor da meta (BRL, USD, CLP...)
   orcamento TEXT,                           -- orçamento da viagem (JSON), opcional
   ida TEXT,                                 -- data da ida da viagem (AAAA-MM-DD), opcional

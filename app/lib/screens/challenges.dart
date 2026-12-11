@@ -26,7 +26,7 @@ String challengeEmoji(String title) => challengeIdeas.where((i) => i.$1 == title
 
 String _monthOf(String ym) => monthName('$ym-01');
 
-/// Cartão da aba Casal: o desafio do mês, os concluídos e as sugestões para começar um.
+/// Cartão da aba Desafios: o desafio do mês, os concluídos e as sugestões para começar um.
 class ChallengeCard extends StatelessWidget {
   final AppState s;
   const ChallengeCard(this.s, {super.key});

@@ -25,7 +25,7 @@ try {
     $migracoes = @(
         @('metas', 'moeda', '002_moeda_metas.sql'), @('metas', 'orcamento', '003_orcamento_metas.sql'),
         @('metas', 'ida', '004_ida_metas.sql'), @('metas', 'plano_moeda', '005_plano_moeda.sql'),
-        @('selic', 'estimada', '006_selic_estimada.sql'))
+        @('selic', 'estimada', '006_selic_estimada.sql'), @('metas', 'ipca_desde', '007_ipca_metas.sql'))
     $colunas = @{}
     foreach ($mig in $migracoes) {
         if (-not $colunas.ContainsKey($mig[0])) {

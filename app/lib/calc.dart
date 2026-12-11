@@ -350,6 +350,17 @@ GoalProgress goalProgress({
   return GoalProgress(current, target, left, needed, status, planned: elapsed == 0 || elapsed >= total ? null : planned);
 }
 
+/// Ritmo dos aportes: a média por mês desde o dia 1 de dois meses atrás (o mês que corre conta, mesmo pela metade).
+/// Só aportes; [personId] null: o casal.
+double recentPace(List<Movement> moves, String today, {int? personId}) {
+  final t = parseIso(today);
+  final from = isoDate(DateTime.utc(t.year, t.month - 2, 1));
+  return moves
+          .where((m) => m.type == MoveType.aporte && (personId == null || m.personId == personId) && m.date.compareTo(from) >= 0)
+          .fold(0.0, (a, m) => a + m.amount) /
+      3;
+}
+
 /// Simulador "e se": em quantos meses [current] chega a [target] aportando [monthly] por mês.
 /// null = não chega em 50 anos.
 int? monthsToReach(double current, double target, double monthly, double i, {double extra = 0}) {

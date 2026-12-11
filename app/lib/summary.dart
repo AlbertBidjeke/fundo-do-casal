@@ -44,6 +44,12 @@ String shiftMonth(String ym, int n) {
   return '${yy.toString().padLeft(4, '0')}-${mm.toString().padLeft(2, '0')}';
 }
 
+/// Mês do resumo que o atalho da tela do casal mostra (o mês passado), ou null antes do primeiro mês com registros.
+String? summaryMonth(AppData d) {
+  final ym = previousMonth(d.today), first = firstMonth(d);
+  return first == null || first.compareTo(ym) > 0 ? null : ym;
+}
+
 /// Primeiro mês com registro (AAAA-MM), ou null.
 String? firstMonth(AppData d) => d.movements.isEmpty ? null : (d.movements.map((m) => m.date).reduce((a, b) => a.compareTo(b) < 0 ? a : b)).substring(0, 7);
 

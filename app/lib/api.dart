@@ -148,6 +148,8 @@ class Api {
     String currency = 'BRL',
     Map<String, dynamic>? budget,
     String? tripDate,
+    bool? inflationAdjusted, // null: o servidor mantém como está
+    String? inflationSince, // AAAA-MM dos preços do valor (null: o servidor decide)
   }) =>
       _send(id == null ? 'POST' : 'PUT', id == null ? '/metas' : '/metas/$id', {
         'nome': name,
@@ -158,6 +160,8 @@ class Api {
         'moeda': currency,
         'orcamento': budget,
         'ida': tripDate,
+        'corrigir_ipca': ?inflationAdjusted,
+        'ipca_desde': ?inflationSince,
       });
 
   /// Compra da viagem (nova ou editada). [body] já no formato do servidor.

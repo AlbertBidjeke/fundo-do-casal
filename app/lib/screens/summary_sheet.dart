@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../equivalent.dart';
 import '../format.dart';
 import '../milestones.dart';
+import '../seen.dart';
 import '../state.dart';
 import '../summary.dart';
 import '../theme.dart';
@@ -14,12 +15,26 @@ import 'why_earned_sheet.dart';
 
 /* ------------------------------------------------------------ resumo do mês */
 
-Future<void> showMonthSummary(BuildContext context, AppState s, {String? month}) => showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _SummarySheet(s, month ?? previousMonth(s.data!.today)),
-    );
+Future<void> showMonthSummary(BuildContext context, AppState s, {String? month}) {
+  final last = previousMonth(s.data!.today), ym = month ?? last;
+  if (ym.compareTo(last) <= 0) seen.openedSummary(ym); // o resumo do mês que ainda corre não conta como visto
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => _SummarySheet(s, ym),
+  );
+}
+
+/// Etiqueta "Novo" dos atalhos (resumo do mês, retrospectiva), da cor da bolinha da aba.
+class NewBadge extends StatelessWidget {
+  const NewBadge({super.key});
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.only(left: 8),
+    child: Badge(label: Text('Novo'), largeSize: 18, padding: EdgeInsets.symmetric(horizontal: 7)),
+  );
+}
 
 /// Atalho na tela do casal.
 class SummaryTile extends StatelessWidget {
@@ -27,10 +42,8 @@ class SummaryTile extends StatelessWidget {
   const SummaryTile(this.s, {super.key});
   @override
   Widget build(BuildContext context) {
-    final d = s.data!;
-    final ym = previousMonth(d.today);
-    final first = firstMonth(d);
-    if (first == null || first.compareTo(ym) > 0) return const SizedBox.shrink();
+    final ym = summaryMonth(s.data!);
+    if (ym == null) return const SizedBox.shrink();
     final t = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
@@ -50,7 +63,10 @@ class SummaryTile extends StatelessWidget {
               const SizedBox(width: 14),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Resumo de ${monthName('$ym-01')}', style: t.titleMedium),
+                  Row(children: [
+                    Flexible(child: Text('Resumo de ${monthName('$ym-01')}', style: t.titleMedium)),
+                    if (seen.newSummary(ym)) const NewBadge(),
+                  ]),
                   Text('Quanto rendeu, quem aportou e as metas', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
                 ]),
               ),
@@ -291,7 +307,7 @@ class MilestoneBadge extends StatelessWidget {
   }
 }
 
-/// Cartão de marcos na tela do casal: os já alcançados e o próximo.
+/// Cartão de marcos na aba Desafios: os já alcançados e o próximo.
 class MilestonesCard extends StatelessWidget {
   final AppState s;
   const MilestonesCard(this.s, {super.key});
@@ -308,7 +324,8 @@ class MilestonesCard extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (b.next != null) ...[
           Row(children: [
-            Expanded(child: Text('Próximo: ${b.next!.title}', style: t.bodyLarge?.copyWith(fontWeight: FontWeight.w600))),
+            // valor do marco escondido no modo discreto
+            Expanded(child: Text(discreet.value ? 'Próximo marco' : 'Próximo: ${b.next!.title}', style: t.bodyLarge?.copyWith(fontWeight: FontWeight.w600))),
             Text(discreet.value ? '' : b.next!.hint, style: t.bodySmall?.copyWith(color: Palette.muted(context))),
           ]),
           const SizedBox(height: 8),
@@ -316,6 +333,10 @@ class MilestonesCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(99),
             child: LinearProgressIndicator(value: b.next!.progress, minHeight: 8, color: gold, backgroundColor: Palette.soft(context)),
           ),
+          if (b.next!.when != null) ...[
+            const SizedBox(height: 6),
+            Text('No ritmo de vocês, chegam lá em ${b.next!.when}.', style: t.bodySmall?.copyWith(color: Palette.muted(context))),
+          ],
           if (recent.isNotEmpty) const SizedBox(height: 16),
         ],
         if (recent.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: [for (final m in recent) MilestoneBadge(m)]),

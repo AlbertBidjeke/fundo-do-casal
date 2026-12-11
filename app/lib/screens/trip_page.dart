@@ -73,7 +73,7 @@ class _TripPageState extends State<TripPage> {
     final t = Theme.of(context).textTheme;
     final cur = g.currency;
     String inGoal(double v) => discreet.value ? '${trip.view} ••••' : inCurrency(trip.toView(v), trip.view);
-    final target = g.target;
+    final target = s.goalTarget(g);
     final linked = s.investedFor(g); // outros investimentos marcados para esta meta
     final inFund = s.goalFund(g) + linked; // só a parte desta meta no fundo (as outras metas têm a delas)
     final rate = trip.rate;

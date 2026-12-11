@@ -83,6 +83,13 @@ class YearReview {
   bool get isEmpty => contributed <= 0 && start.gross <= 0 && end.gross <= 0 && !hasOther && purchases.isEmpty;
 }
 
+/// Ano da retrospectiva que o atalho da tela do casal mostra (de 15 de dezembro ao fim de janeiro), ou null.
+int? reviewTileYear(AppData d) {
+  if (d.today.substring(5, 7) != '01' && d.today.substring(5, 10).compareTo('12-15') < 0) return null;
+  final year = revealedReviewYear(d.today);
+  return reviewYears(d).contains(year) ? year : null;
+}
+
 /// A retrospectiva de cada ano fica escondida até 15 de dezembro. Devolve o último ano já liberado.
 int revealedReviewYear(String today) {
   final y = int.parse(today.substring(0, 4));
