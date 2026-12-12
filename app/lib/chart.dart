@@ -53,6 +53,33 @@ double? chartX(List<Snapshot> pts, String date) {
   return null;
 }
 
+/// Onde fica o texto de um saque no topo do gráfico: a linha (0 em cima, 1 logo abaixo) e de onde até onde ele vai.
+typedef MarkLabelBox = ({int row, double from, double to});
+
+/// Espaço do eixo dos valores (à esquerda) e dos meses (embaixo).
+const _axisW = 44.0, _bottomH = 28.0;
+
+/// Distância entre a primeira e a segunda linha de textos dos saques.
+const _markRowStep = 15.0;
+
+/// Nome da meta: começa 2 px depois do eixo e fica 3 px acima (ou abaixo) da linha tracejada.
+const _goalLabelLeft = 2.0, _goalLabelGap = 3.0;
+
+/// Se o nome da meta, desenhado em cima da linha dela, encostaria no texto de algum saque. Acontece quando a meta é
+/// o ponto mais alto do gráfico: a linha dela fica no topo, na mesma faixa dos textos dos saques. [lineTop]: distância
+/// da linha da meta ao topo do gráfico; [goalW] e [textH]: largura do nome e altura do texto.
+bool goalLabelHitsMarks(double lineTop, double goalW, double textH, List<MarkLabelBox> marks) {
+  const room = 4.0; // folga, para os textos não ficarem colados
+  final top = lineTop - _goalLabelGap - textH, bottom = lineTop - _goalLabelGap;
+  return marks.any((m) {
+    final markTop = m.row * _markRowStep;
+    return markTop < bottom + room &&
+        markTop + textH + room > top &&
+        m.from < _goalLabelLeft + goalW + room &&
+        m.to + room > _goalLabelLeft;
+  });
+}
+
 /// Evolução patrimonial em degraus (um degrau por mês). Em cima, o valor do mês sob o dedo (ou de hoje).
 /// Opcional: saques marcados no dia certo, a meta com a projeção no ritmo atual e, no casal, uma faixa por pessoa e
 /// a linha da inflação.
@@ -235,6 +262,8 @@ class _EvolutionChartState extends State<EvolutionChart> {
 
     final step = math.max(1, (maxX / 5).ceil());
     final sel = (_touched ?? last).clamp(0, maxX).toInt();
+    // folga em cima para o texto dos saques (duas linhas quando há mais de um)
+    final topY = maxY * (groups.length > 1 ? 1.2 : 1.12);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -263,39 +292,20 @@ class _EvolutionChartState extends State<EvolutionChart> {
               minX: 0,
               maxX: maxX.toDouble(),
               minY: 0,
-              // folga em cima para o texto dos saques (duas linhas quando há mais de um)
-              maxY: maxY * (groups.length > 1 ? 1.2 : 1.12),
+              maxY: topY,
               gridData: FlGridData(
                 drawVerticalLine: false,
                 getDrawingHorizontalLine: (_) => FlLine(color: cs.outlineVariant.withValues(alpha: 0.5), strokeWidth: 1, dashArray: const [4, 4]),
               ),
               borderData: FlBorderData(show: false),
-              extraLinesData: ExtraLinesData(
-                verticalLines: _markLines(context, groups, maxX, box.maxWidth - (discreet.value ? 0 : 44)),
-                horizontalLines: [
-                  if (goal != null && goal.level > 0)
-                    HorizontalLine(
-                      y: goal.level,
-                      color: earn,
-                      strokeWidth: 1.5,
-                      dashArray: const [6, 4],
-                      label: HorizontalLineLabel(
-                        show: true,
-                        alignment: Alignment.topLeft,
-                        padding: const EdgeInsets.only(left: 2, bottom: 3),
-                        style: t.labelSmall?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w600),
-                        labelResolver: (_) => 'Meta · ${goal.name}',
-                      ),
-                    ),
-                ],
-              ),
+              extraLinesData: _extraLines(context, box, groups, maxX, goal, topY, earn),
               titlesData: FlTitlesData(
                 topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                 rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                 leftTitles: AxisTitles(
                   sideTitles: SideTitles(
                     showTitles: !discreet.value,
-                    reservedSize: 44,
+                    reservedSize: _axisW,
                     getTitlesWidget: (v, meta) =>
                         v == meta.max ? const SizedBox.shrink() : SideTitleWidget(meta: meta, child: Text(axis(v), style: label)),
                   ),
@@ -304,7 +314,7 @@ class _EvolutionChartState extends State<EvolutionChart> {
                   sideTitles: SideTitles(
                     showTitles: true,
                     interval: 1,
-                    reservedSize: 28,
+                    reservedSize: _bottomH,
                     getTitlesWidget: (v, meta) {
                       final i = v.round();
                       // um rótulo a cada [step] meses, sem encostar no último
@@ -373,14 +383,53 @@ class _EvolutionChartState extends State<EvolutionChart> {
     );
   }
 
-  /// Linhas dos saques. O texto vai para o lado com mais espaço, encurtado se não couber; se encostar no
-  /// da marca anterior, desce uma linha; sem espaço nem embaixo, fica só a linha.
-  List<VerticalLine> _markLines(BuildContext context, List<(double, List<ChartMark>)> groups, num maxX, double plotW) {
-    final cs = Theme.of(context).colorScheme;
-    final style = Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w600);
-    // mesmo estilo com que o fl_chart desenha o texto
+  /// Linhas por cima do gráfico: os saques e a meta. O nome da meta fica em cima da linha dela; quando a meta é o
+  /// ponto mais alto e o nome encostaria no texto de um saque no topo, ele vai para baixo da linha.
+  ExtraLinesData _extraLines(BuildContext context, BoxConstraints box, List<(double, List<ChartMark>)> groups, num maxX,
+      ChartGoal? goal, double topY, Color color) {
+    final boxes = <MarkLabelBox>[];
+    final marks = _markLines(context, groups, maxX, box.maxWidth - (discreet.value ? 0 : _axisW), boxes);
+    if (goal == null || goal.level <= 0) return ExtraLinesData(verticalLines: marks);
+    final style = _labelStyle(context);
+    final name = 'Meta · ${goal.name}';
+    final size = _textSize(context, name, style);
+    final lineTop = (box.maxHeight - _bottomH) * (1 - goal.level / topY);
+    final below = goalLabelHitsMarks(lineTop, size.width, size.height, boxes);
+    return ExtraLinesData(verticalLines: marks, horizontalLines: [
+      HorizontalLine(
+        y: goal.level,
+        color: color,
+        strokeWidth: 1.5,
+        dashArray: const [6, 4],
+        label: HorizontalLineLabel(
+          show: true,
+          alignment: below ? Alignment.bottomLeft : Alignment.topLeft,
+          padding: below
+              ? const EdgeInsets.only(left: _goalLabelLeft, top: _goalLabelGap)
+              : const EdgeInsets.only(left: _goalLabelLeft, bottom: _goalLabelGap),
+          style: style,
+          labelResolver: (_) => name,
+        ),
+      ),
+    ]);
+  }
+
+  /// Estilo dos textos das linhas por cima do gráfico (saques e meta).
+  TextStyle? _labelStyle(BuildContext context) =>
+      Theme.of(context).textTheme.labelSmall?.copyWith(color: Theme.of(context).colorScheme.onSurface, fontWeight: FontWeight.w600);
+
+  /// Tamanho de um texto, medido com o mesmo estilo com que o fl_chart desenha os textos das linhas.
+  Size _textSize(BuildContext context, String s, TextStyle? style) {
     final measured = DefaultTextStyle.of(context).style.merge(const TextStyle(fontSize: 11).merge(style));
-    double width(String s) => (TextPainter(text: TextSpan(text: s, style: measured), textDirection: TextDirection.ltr)..layout()).width;
+    return (TextPainter(text: TextSpan(text: s, style: measured), textDirection: TextDirection.ltr)..layout()).size;
+  }
+
+  /// Linhas dos saques. O texto vai para o lado com mais espaço, encurtado se não couber; se encostar no
+  /// da marca anterior, desce uma linha; sem espaço nem embaixo, fica só a linha. [boxes] recebe onde cada texto ficou.
+  List<VerticalLine> _markLines(
+      BuildContext context, List<(double, List<ChartMark>)> groups, num maxX, double plotW, List<MarkLabelBox> boxes) {
+    final style = _labelStyle(context);
+    double width(String s) => _textSize(context, s, style).width;
     String fit(String s, double room) {
       if (width(s) <= room) return s;
       var n = s.length;
@@ -402,7 +451,10 @@ class _EvolutionChartState extends State<EvolutionChart> {
       final w = width(text);
       final from = toRight ? px + pad : px - pad - w;
       final row = text.isEmpty ? -1 : (rowEnd[0] + gap <= from ? 0 : (rowEnd[1] + gap <= from ? 1 : -1));
-      if (row >= 0) rowEnd[row] = from + w;
+      if (row >= 0) {
+        rowEnd[row] = from + w;
+        boxes.add((row: row, from: from, to: from + w));
+      }
       lines.add(VerticalLine(
         x: x,
         color: Palette.loss(context).withValues(alpha: 0.75),
@@ -411,7 +463,7 @@ class _EvolutionChartState extends State<EvolutionChart> {
         label: VerticalLineLabel(
           show: row >= 0,
           alignment: toRight ? Alignment.topRight : Alignment.topLeft,
-          padding: EdgeInsets.only(left: pad, right: pad, top: row == 1 ? 15 : 0),
+          padding: EdgeInsets.only(left: pad, right: pad, top: row == 1 ? _markRowStep : 0),
           style: style,
           labelResolver: (_) => text,
         ),
