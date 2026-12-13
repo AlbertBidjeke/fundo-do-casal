@@ -3,6 +3,7 @@
 import 'dart:math' as math;
 
 import 'calc.dart';
+import 'couple_dates.dart';
 import 'currency.dart';
 import 'model.dart';
 
@@ -131,5 +132,7 @@ List<Map<String, Object?>> nativeDeadlines(AppData d, {bool Function(Investment 
     for (final i in d.investments)
       if (i.personId == d.me.id && i.maturity != null && i.maturity!.compareTo(d.today) >= 0 && (open?.call(i) ?? true))
         {'id': i.id, 'data': i.maturity, 'nome': i.name, 'tipo': 'vencimento'},
+    // datas do casal: o celular lembra 3 semanas antes (aniversário da outra pessoa e de namoro), sem valores
+    for (final (k, c) in coupleDates(d).indexed) {'id': k + 1, 'data': c.date, 'nome': c.label, 'tipo': 'data'},
   ];
 }

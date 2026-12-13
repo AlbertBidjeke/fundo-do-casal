@@ -115,6 +115,15 @@ class ReminderReceiver : BroadcastReceiver() {
                     }
                 }.start()
             }
+            PartnerNews.ACTION -> if (PartnerNews.enabled(ctx)) {
+                val done = goAsync()
+                Thread {
+                    try { PartnerNews.check(ctx) } catch (_: Exception) { } finally {
+                        if (PartnerNews.enabled(ctx)) PartnerNews.schedule(ctx)
+                        done.finish()
+                    }
+                }.start()
+            }
             MonthlySummary.ACTION -> if (MonthlySummary.enabled(ctx)) {
                 MonthlySummary.post(ctx)
                 MonthlySummary.schedule(ctx)
@@ -125,6 +134,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 if (Reminder.enabled(ctx)) Reminder.schedule(ctx)
                 if (MonthlySummary.enabled(ctx)) MonthlySummary.schedule(ctx)
                 if (CurrencyAlert.codes(ctx).isNotEmpty()) CurrencyAlert.schedule(ctx)
+                if (PartnerNews.enabled(ctx)) PartnerNews.schedule(ctx)
             }
         }
     }

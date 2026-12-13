@@ -12,6 +12,7 @@ import '../update.dart';
 import '../widgets.dart';
 import '../year_review.dart';
 import 'agenda_card.dart';
+import 'couple_profile.dart';
 import 'import_page.dart';
 import 'year_review.dart';
 
@@ -24,7 +25,7 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late final me = widget.s.data!.me;
-  late final _name = TextEditingController(text: me.name);
+  late final _name = TextEditingController(text: me.realName);
   late int _day = me.reminderDay;
   late bool _on = me.reminderOn;
   // aporte programado no banco: o app registra sozinho no dia
@@ -113,6 +114,7 @@ class _SettingsPageState extends State<SettingsPage> {
           title: 'Você',
           child: TextField(controller: _name, maxLength: 40, decoration: const InputDecoration(labelText: 'Nome que aparece no app')),
         ),
+        CoupleProfileCard(widget.s),
         SectionCard(
           title: 'Lembrete mensal',
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

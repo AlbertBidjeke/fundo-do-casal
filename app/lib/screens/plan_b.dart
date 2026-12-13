@@ -10,6 +10,7 @@ import '../fund_split.dart' show addMonths;
 import '../model.dart';
 import '../state.dart';
 import '../theme.dart';
+import 'rate_choice.dart';
 
 /// Contas do Plano B de uma meta atrasada, no ritmo dos últimos 3 meses e com a divisão do fundo de vocês.
 class PlanB {
@@ -94,8 +95,22 @@ class _PlanBSheet extends StatefulWidget {
 }
 
 class _PlanBSheetState extends State<_PlanBSheet> {
-  late final PlanB _b = planBFor(widget.s, widget.g);
   bool _busy = false;
+
+  // trocar a Selic da conta (hoje ou Focus) refaz o plano na hora
+  void _changed() => setState(() {});
+
+  @override
+  void initState() {
+    super.initState();
+    widget.s.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.s.removeListener(_changed);
+    super.dispose();
+  }
   String? _error;
 
   /// Salva a meta trocando só o prazo, o valor ou o orçamento.
@@ -133,7 +148,7 @@ class _PlanBSheetState extends State<_PlanBSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final s = widget.s, g = widget.g, d = s.data!, b = _b;
+    final s = widget.s, g = widget.g, d = s.data!, b = planBFor(s, g);
     final t = Theme.of(context).textTheme;
     final muted = Palette.muted(context);
     final dl = g.deadline!;
@@ -152,6 +167,7 @@ class _PlanBSheetState extends State<_PlanBSheet> {
             children: [
               Text('Plano B para ${g.name}', style: t.headlineSmall),
               const SizedBox(height: 8),
+              RateChoice(s),
               Text(
                 fine
                     ? 'No ritmo dos últimos 3 meses, ela chega até ${deadlineBr(dl)} mesmo assim. O selo compara com uma linha reta '
@@ -202,7 +218,7 @@ class _PlanBSheetState extends State<_PlanBSheet> {
 
   /// Baratear: menos noites ou hospedagem mais barata (viagem com orçamento), ou uma meta menor.
   List<Widget> _cheaper(BuildContext context, bool canEdit) {
-    final s = widget.s, g = widget.g, b = _b;
+    final s = widget.s, g = widget.g, b = planBFor(s, g);
     final rate = s.rate(g.currency) ?? 0;
     String v(double x) => discreet.value && g.currency != 'BRL' ? '${g.currency} ••••' : g.currency == 'BRL' ? money(x) : inCurrency(x, g.currency);
     final budget = g.budget;

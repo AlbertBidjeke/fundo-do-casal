@@ -18,6 +18,8 @@ const ATIVOS = ['TESOURO_RESERVA'];
 const MOEDAS = ['USD', 'EUR', 'ARS', 'CLP', 'UYU', 'PYG', 'BOB', 'PEN', 'COP'];
 const COTACAO_CACHE_MS = 60_000;
 const SEM_PRAZO = '9999-12';       // meta sem prazo: o banco exige um prazo, e este fica depois de todos
+const CORES = ['verde', 'rosa', 'azul', 'roxo', 'coral', 'dourado']; // cores que cada pessoa pode escolher no app
+const EMOJIS = ['💜', '👏', '🎉', '🔥', '🥹'];                        // carinhos possíveis num aporte da outra pessoa
 
 export default {
   async fetch(req, env, ctx) {
@@ -54,6 +56,9 @@ async function rotear(req, env, ctx) {
   // agenda (Google Agenda e outras): sem login, o segredo do link é a senha; só datas e nomes, nenhum valor
   const agenda = p.match(/^\/agenda\/([A-Za-z0-9_-]{43})\.ics$/);
   if (agenda && (m === 'GET' || m === 'HEAD')) return agendaIcs(env, agenda[1]);
+  // avisos do celular: sem login, o segredo do link é a senha; só quem, quando e o emoji, nenhum valor
+  const aviso = p.match(/^\/avisos\/([A-Za-z0-9_-]{43})$/);
+  if (aviso && m === 'GET') return lerAvisos(env, aviso[1]);
   if (p === '/auth/convite' && m === 'POST') return loginConvite(req, env);
   if (p === '/auth/dev' && m === 'POST') return loginDev(req, env);
 
@@ -78,7 +83,7 @@ async function rotear(req, env, ctx) {
   r = p.match(/^\/desfazer\/(\d+)$/);
   if (r && m === 'POST') return desfazer(env, eu, +r[1]);
   r = p.match(/^\/metas\/(\d+)\/foto$/);
-  if (r && m === 'GET') return lerFoto(env, +r[1]);
+  if (r && m === 'GET') return lerFoto(env, eu, +r[1]);
   if (r && m === 'PUT') return salvarFoto(req, env, eu, +r[1]);
   if (r && m === 'DELETE') return apagarFoto(env, eu, +r[1]);
   if (p === '/desafios' && m === 'POST') return criarDesafio(req, env, eu);
@@ -114,6 +119,21 @@ async function rotear(req, env, ctx) {
   r = p.match(/^\/cartelas\/(\d+)\/casas\/(\d+)$/);
   if (r && m === 'POST') return riscarCasa(req, env, eu, +r[1], +r[2]);
   if (r && m === 'DELETE') return desmarcarCasa(env, +r[1], +r[2]);
+  if (p === '/config/namoro' && m === 'PUT') return salvarNamoro(req, env);
+  r = p.match(/^\/pessoas\/(\d+)\/apelido$/);
+  if (r && m === 'PUT') return salvarApelido(req, env, eu, +r[1]);
+  if (p === '/desejos' && m === 'POST') return salvarDesejo(req, env, eu, null);
+  r = p.match(/^\/desejos\/(\d+)$/);
+  if (r && m === 'PUT') return salvarDesejo(req, env, eu, +r[1]);
+  if (r && m === 'DELETE') return apagarDesejo(env, +r[1]);
+  r = p.match(/^\/desejos\/(\d+)\/curtir$/);
+  if (r && m === 'POST') return curtirDesejo(env, eu, +r[1], true);
+  if (r && m === 'DELETE') return curtirDesejo(env, eu, +r[1], false);
+  r = p.match(/^\/movimentos\/(\d+)\/reacao$/);
+  if (r && m === 'PUT') return reagir(req, env, eu, +r[1]);
+  if (r && m === 'DELETE') return reagir(null, env, eu, +r[1]);
+  if (p === '/avisos' && m === 'POST') return criarAvisos(env, eu);
+  if (p === '/avisos' && m === 'DELETE') return apagarAvisos(env, eu);
   if (p === '/agenda' && m === 'GET') return verAgenda(env, eu);
   if (p === '/agenda' && m === 'POST') return criarAgenda(env, eu);
   if (p === '/agenda' && m === 'DELETE') return apagarAgenda(env, eu);
@@ -198,6 +218,8 @@ async function autenticar(req, env) {
 
 async function sair(env, eu) {
   await env.DB.prepare("UPDATE aparelhos SET revogado_em = datetime('now') WHERE id = ?").bind(eu.aparelho_id).run();
+  // quem sai do app deixa de receber os avisos no celular
+  await env.DB.prepare('DELETE FROM avisos WHERE pessoa_id = ?').bind(eu.id).run().catch(() => {});
   return json({ ok: true });
 }
 
@@ -205,6 +227,7 @@ const pessoaPublica = (p) => ({
   id: p.id, email: p.email, nome: p.nome, foto: p.foto,
   dia_lembrete: p.dia_lembrete, lembrete_ativo: !!p.lembrete_ativo,
   valores_rapidos: JSON.parse(p.valores_rapidos || '[]'),
+  cor: p.cor ?? null, apelido: p.apelido ?? null, aniversario: p.aniversario ?? null,
 });
 
 /* ------------------------------------------------------------------ dados */
@@ -225,7 +248,7 @@ async function dados(env, ctx, eu) {
   // tabelas novas: sem elas ainda (servidor atualizado antes do banco), a tela abre sem esses dados
   const vazio = () => ({ results: [] });
   const [pessoas, movimentos, metas, selic, config, cotacoesAtuais, compras, quedas, checklist, investimentos, invMovs, ipca, fotos, desafios,
-    programados, cartelas, casas] = await Promise.all([
+    programados, cartelas, casas, desejos, curtidas, reacoes] = await Promise.all([
     env.DB.prepare('SELECT * FROM pessoas ORDER BY id').all(),
     env.DB.prepare('SELECT id, pessoa_id, ativo, data, tipo, valor_centavos, status, origem, obs FROM movimentos ORDER BY data, id').all(),
     env.DB.prepare('SELECT * FROM metas ORDER BY prazo, id').all(),
@@ -248,28 +271,41 @@ async function dados(env, ctx, eu) {
     env.DB.prepare('SELECT * FROM cartelas ORDER BY id').all().catch(vazio),
     // casa riscada só vale enquanto o aporte que a riscou existir (apagou o aporte, a casa fica livre; desfez, volta)
     env.DB.prepare('SELECT c.* FROM cartela_casas c JOIN movimentos m ON m.id = c.movimento_id ORDER BY c.cartela_id, c.casa').all().catch(vazio),
+    env.DB.prepare('SELECT * FROM desejos ORDER BY id').all().catch(vazio),
+    env.DB.prepare('SELECT * FROM desejo_curtidas').all().catch(vazio),
+    // carinho só vale enquanto o aporte existir
+    env.DB.prepare('SELECT r.movimento_id, r.pessoa_id, r.emoji, r.criado_em FROM reacoes r JOIN movimentos m ON m.id = r.movimento_id ORDER BY r.criado_em').all().catch(vazio),
   ]);
+  // meta secreta de outra pessoa: sai da lista (nem nome, nem valor, nem prazo); fica só o aviso de que existe
+  const escondida = (g) => !!g.secreta && g.dono !== String(eu.id);
+  const ocultas = new Set(metas.results.filter(escondida).map((g) => g.id));
+  const visivel = (x) => !ocultas.has(x.meta_id);
   if (!ipca.results.length) ctx.waitUntil(atualizarIpca(env).catch((e) => console.error('ipca', e)));
   return json({
     eu: pessoaPublica(eu),
     pessoas: pessoas.results.map(pessoaPublica),
     movimentos: movimentos.results,
-    metas: metas.results.map((x) => ({ ...x, corrigir_ipca: !!x.corrigir_ipca })),
+    metas: metas.results.filter((g) => !escondida(g)).map((x) => ({ ...x, corrigir_ipca: !!x.corrigir_ipca, secreta: !!x.secreta })),
+    metas_secretas: metas.results.filter(escondida).map((g) => ({ id: g.id, dono: g.dono })),
     selic: selic.results.map((s) => [s.data, s.taxa]),
     config: Object.fromEntries(config.results.map((c) => [c.chave, c.valor])),
     cotacoes: Object.fromEntries(cotacoesAtuais.results.map((c) => [c.moeda, c.valor])),
     // quando o servidor buscou essas cotações (ms): o conversor do app diz de quando é a cotação guardada
     cotacoes_em: cotacoesAtuais.results.reduce((a, c) => Math.max(a, c.buscado_em || 0), 0) || null,
-    compras: compras.results.map((c) => ({ ...c, movimentos: undefined })),
+    compras: compras.results.filter(visivel).map((c) => ({ ...c, movimentos: undefined })),
     quedas_ano: quedas,
-    checklist: checklist.results,
-    investimentos: investimentos.results.map((x) => ({ ...x, isento: !!x.isento })),
+    checklist: checklist.results.filter(visivel),
+    investimentos: investimentos.results.map((x) => ({ ...x, isento: !!x.isento, meta_id: visivel(x) ? x.meta_id : null })),
     inv_movimentos: invMovs.results,
     ipca: ipca.results.map((x) => [x.mes, x.variacao]),
-    fotos: Object.fromEntries(fotos.results.map((f) => [f.meta_id, f.atualizado_em])),
+    fotos: Object.fromEntries(fotos.results.filter(visivel).map((f) => [f.meta_id, f.atualizado_em])),
     desafios: desafios.results,
     programados: programados.results,
-    cartelas: cartelas.results.map((c) => ({ ...c, valores: JSON.parse(c.valores || '[]'), casas: casas.results.filter((x) => x.cartela_id === c.id) })),
+    cartelas: cartelas.results.filter(visivel).map((c) => ({ ...c, valores: JSON.parse(c.valores || '[]'), casas: casas.results.filter((x) => x.cartela_id === c.id) })),
+    desejos: desejos.results.map((x) => ({
+      ...x, meta_id: visivel(x) ? x.meta_id : null, curtidas: curtidas.results.filter((c) => c.desejo_id === x.id).map((c) => c.pessoa_id),
+    })),
+    reacoes: reacoes.results,
     hoje: hojeBR(),
   });
 }
@@ -284,10 +320,148 @@ async function atualizarMe(req, env, eu) {
     if (!Array.isArray(b.valores_rapidos) || b.valores_rapidos.length < 1 || b.valores_rapidos.length > 4) throw new Erro(400, 'Informe de 1 a 4 valores rápidos');
     valores = JSON.stringify(b.valores_rapidos.map((v) => inteiro(v, 100, 100_000_00, 'valor rápido')));
   }
-  await env.DB.prepare('UPDATE pessoas SET nome = ?, dia_lembrete = ?, lembrete_ativo = ?, valores_rapidos = ? WHERE id = ?')
-    .bind(nome, dia, ativo, valores, eu.id).run();
+  let cor = eu.cor ?? null;
+  if (b.cor !== undefined) {
+    cor = b.cor === null ? null : CORES.includes(b.cor) ? b.cor : null;
+    if (b.cor !== null && !cor) throw new Erro(400, 'Cor inválida');
+    if (cor && await env.DB.prepare('SELECT 1 FROM pessoas WHERE cor = ? AND id != ?').bind(cor, eu.id).first()) {
+      throw new Erro(409, 'Essa cor já é da outra pessoa');
+    }
+  }
+  const aniversario = b.aniversario === undefined ? eu.aniversario ?? null : b.aniversario === null ? null : diaMes(b.aniversario);
+  await env.DB.prepare('UPDATE pessoas SET nome = ?, dia_lembrete = ?, lembrete_ativo = ?, valores_rapidos = ?, cor = ?, aniversario = ? WHERE id = ?')
+    .bind(nome, dia, ativo, valores, cor, aniversario, eu.id).run();
   const p = await env.DB.prepare('SELECT * FROM pessoas WHERE id = ?').bind(eu.id).first();
   return json(pessoaPublica(p));
+}
+
+/** "MM-DD" de um dia que existe (29/02 vale). */
+function diaMes(v) {
+  const s = String(v || '');
+  if (!/^\d{2}-\d{2}$/.test(s)) throw new Erro(400, 'Data inválida (use MM-DD)');
+  const [m, d] = s.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > new Date(Date.UTC(2024, m, 0)).getUTCDate()) throw new Erro(400, 'Data inválida (use MM-DD)');
+  return s;
+}
+
+/** Apelido carinhoso: quem dá é a outra pessoa (o próprio nome se muda em /me). Vazio apaga. */
+async function salvarApelido(req, env, eu, id) {
+  if (id === eu.id) throw new Erro(403, 'O apelido é a outra pessoa que dá');
+  if (!await env.DB.prepare('SELECT 1 FROM pessoas WHERE id = ?').bind(id).first()) throw new Erro(404, 'Pessoa não encontrada');
+  const b = await corpo(req);
+  const apelido = b.apelido == null || String(b.apelido).trim() === '' ? null : texto(b.apelido, 1, 24, 'apelido');
+  await env.DB.prepare('UPDATE pessoas SET apelido = ? WHERE id = ?').bind(apelido, id).run();
+  return json({ ok: true });
+}
+
+/** Começo do namoro (AAAA-MM-DD, no passado), ou null para apagar. */
+async function salvarNamoro(req, env) {
+  const b = await corpo(req);
+  if (b.data == null) {
+    await env.DB.prepare("DELETE FROM config WHERE chave = 'namoro'").run();
+    return json({ ok: true });
+  }
+  const data = dataValida(b.data);
+  if (data > hojeBR()) throw new Erro(400, 'A data não pode ser no futuro');
+  await env.DB.prepare("INSERT INTO config (chave, valor) VALUES ('namoro', ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").bind(data).run();
+  return json({ ok: true });
+}
+
+/* ------------------------------------------------------------------ lista de desejos e carinhos */
+
+async function salvarDesejo(req, env, eu, id) {
+  const b = await corpo(req);
+  const atual = id ? await env.DB.prepare('SELECT * FROM desejos WHERE id = ?').bind(id).first() : null;
+  if (id && !atual) throw new Erro(404, 'Desejo não encontrado');
+  const titulo = b.titulo === undefined && atual ? atual.titulo : texto(b.titulo, 1, 60, 'desejo');
+  const preco = b.preco_centavos === undefined && atual ? atual.preco_centavos
+    : b.preco_centavos == null ? null : inteiro(b.preco_centavos, 100, 100_000_000_00, 'preço');
+  let link = b.link === undefined && atual ? atual.link : b.link == null || String(b.link).trim() === '' ? null : String(b.link).trim();
+  if (link && (link.length > 300 || !/^https?:\/\/[^\s]+$/i.test(link))) throw new Erro(400, 'Link inválido (comece com https://)');
+  let metaId = atual?.meta_id ?? null;
+  if (b.meta_id !== undefined) {
+    metaId = b.meta_id == null ? null : (await metaPermitida(env, eu, inteiro(b.meta_id, 1, Number.MAX_SAFE_INTEGER, 'meta'))).id;
+  }
+  if (id) {
+    await env.DB.prepare('UPDATE desejos SET titulo = ?, preco_centavos = ?, link = ?, meta_id = ? WHERE id = ?').bind(titulo, preco, link, metaId, id).run();
+    return json({ id });
+  }
+  const r = await env.DB.prepare('INSERT INTO desejos (titulo, preco_centavos, link, meta_id, criado_por) VALUES (?, ?, ?, ?, ?) RETURNING id')
+    .bind(titulo, preco, link, metaId, eu.id).first();
+  // quem anota o desejo já curte
+  await env.DB.prepare('INSERT OR IGNORE INTO desejo_curtidas (desejo_id, pessoa_id) VALUES (?, ?)').bind(r.id, eu.id).run();
+  return json({ id: r.id }, 201);
+}
+
+async function apagarDesejo(env, id) {
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM desejo_curtidas WHERE desejo_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM desejos WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true });
+}
+
+async function curtirDesejo(env, eu, id, curtir) {
+  if (!await env.DB.prepare('SELECT 1 FROM desejos WHERE id = ?').bind(id).first()) throw new Erro(404, 'Desejo não encontrado');
+  await env.DB.prepare(curtir ? 'INSERT OR IGNORE INTO desejo_curtidas (desejo_id, pessoa_id) VALUES (?, ?)'
+    : 'DELETE FROM desejo_curtidas WHERE desejo_id = ? AND pessoa_id = ?').bind(id, eu.id).run();
+  return json({ ok: true });
+}
+
+/** Carinho num aporte da outra pessoa ([req] null: tira o carinho). */
+async function reagir(req, env, eu, movId) {
+  const mov = await env.DB.prepare('SELECT pessoa_id, tipo FROM movimentos WHERE id = ?').bind(movId).first();
+  if (!mov) throw new Erro(404, 'Aporte não encontrado');
+  if (mov.pessoa_id === eu.id || mov.tipo !== 'aporte') throw new Erro(403, 'Só dá para mandar carinho num aporte da outra pessoa');
+  if (!req) {
+    await env.DB.prepare('DELETE FROM reacoes WHERE movimento_id = ? AND pessoa_id = ?').bind(movId, eu.id).run();
+    return json({ ok: true });
+  }
+  const emoji = (await corpo(req)).emoji;
+  if (!EMOJIS.includes(emoji)) throw new Erro(400, 'Emoji inválido');
+  await env.DB.prepare(
+    `INSERT INTO reacoes (movimento_id, pessoa_id, emoji) VALUES (?, ?, ?)
+     ON CONFLICT(movimento_id, pessoa_id) DO UPDATE SET emoji = excluded.emoji, criado_em = datetime('now')`,
+  ).bind(movId, eu.id, emoji).run();
+  return json({ ok: true });
+}
+
+/** Link dos avisos do celular (um por pessoa; criar de novo derruba o anterior). Só o celular guarda o segredo. */
+async function criarAvisos(env, eu) {
+  const token = segredo();
+  await env.DB.prepare(
+    `INSERT INTO avisos (pessoa_id, token_hash) VALUES (?, ?)
+     ON CONFLICT(pessoa_id) DO UPDATE SET token_hash = excluded.token_hash, criado_em = datetime('now')`,
+  ).bind(eu.id, await sha256(token)).run();
+  return json({ caminho: `/avisos/${token}` }, 201);
+}
+
+async function apagarAvisos(env, eu) {
+  await env.DB.prepare('DELETE FROM avisos WHERE pessoa_id = ?').bind(eu.id).run();
+  return json({ ok: true });
+}
+
+/** O que o celular avisa (dos últimos 3 dias): aportes da outra pessoa e carinhos recebidos. Nenhum valor. */
+async function lerAvisos(env, token) {
+  const av = await env.DB.prepare('SELECT pessoa_id FROM avisos WHERE token_hash = ?').bind(await sha256(token)).first();
+  if (!av) throw new Erro(404, 'Rota não encontrada');
+  const eu = av.pessoa_id;
+  const [pessoas, aportes, reacoes] = await Promise.all([
+    env.DB.prepare('SELECT id, nome, apelido FROM pessoas WHERE id != ?').bind(eu).all(),
+    env.DB.prepare(
+      "SELECT id, pessoa_id, data FROM movimentos WHERE pessoa_id != ? AND tipo = 'aporte' AND criado_em > datetime('now', '-3 days') ORDER BY id",
+    ).bind(eu).all(),
+    env.DB.prepare(
+      `SELECT r.movimento_id, r.pessoa_id, r.emoji FROM reacoes r JOIN movimentos m ON m.id = r.movimento_id
+       WHERE m.pessoa_id = ? AND r.pessoa_id != ? AND r.criado_em > datetime('now', '-3 days') ORDER BY r.criado_em`,
+    ).bind(eu, eu).all(),
+  ]);
+  return json({
+    // o nome que esta pessoa vê: o apelido que ela deu, ou o nome
+    pessoas: Object.fromEntries(pessoas.results.map((p) => [p.id, p.apelido || p.nome])),
+    aportes: aportes.results,
+    reacoes: reacoes.results,
+  });
 }
 
 /** 1 a 28: dia fixo do mês; 101 a 105: 1º a 5º dia útil; 199: último dia útil. */
@@ -353,23 +527,27 @@ async function salvarMeta(req, env, eu, id) {
   if (!moeda) throw new Erro(400, 'Moeda inválida');
   const orcamento = limparOrcamento(b.orcamento);
   const ida = b.ida ? dataValida(b.ida) : null;
+  // meta secreta: só as pessoais (a do casal os dois veem); a data do casal que gerou a meta vem só ao criar
+  const ocasiao = typeof b.ocasiao === 'string' && /^(aniv:\d+:\d{4}|namoro:\d{4})$/.test(b.ocasiao) ? b.ocasiao : null;
   // Correção pelo IPCA (só metas em reais): o valor vale em preços do mês ipca_desde e o app soma a inflação de
   // cada ano que acaba. O app manda o mês (o de antes, se o valor não mudou); app antigo, sem o campo, não muda a escolha.
   const mes = hojeBR().slice(0, 7);
   const desdeDoApp = typeof b.ipca_desde === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(b.ipca_desde) && b.ipca_desde <= mes ? b.ipca_desde : null;
   if (id) {
-    const atual = await env.DB.prepare('SELECT dono, alvo_centavos, corrigir_ipca, ipca_desde FROM metas WHERE id = ?').bind(id).first();
+    const atual = await env.DB.prepare('SELECT dono, alvo_centavos, corrigir_ipca, ipca_desde, secreta FROM metas WHERE id = ?').bind(id).first();
     if (!atual) throw new Erro(404, 'Meta não encontrada');
     if (atual.dono !== 'casal' && atual.dono !== String(eu.id)) throw new Erro(403, 'Meta de outra pessoa');
     const ipca = moeda === 'BRL' && (b.corrigir_ipca === undefined ? !!atual.corrigir_ipca : !!b.corrigir_ipca) ? 1 : 0;
     const desde = !ipca ? null : desdeDoApp ?? (atual.corrigir_ipca && atual.alvo_centavos === alvo && atual.ipca_desde ? atual.ipca_desde : mes);
-    await env.DB.prepare('UPDATE metas SET nome = ?, icone = ?, alvo_centavos = ?, prazo = ?, corrigir_ipca = ?, ipca_desde = ?, dono = ?, moeda = ?, orcamento = ?, ida = ? WHERE id = ?')
-      .bind(nome, icone, alvo, prazo, ipca, desde, dono, moeda, orcamento, ida, id).run();
+    const secreta = dono !== 'casal' && (b.secreta === undefined ? !!atual.secreta : !!b.secreta) ? 1 : 0;
+    await env.DB.prepare('UPDATE metas SET nome = ?, icone = ?, alvo_centavos = ?, prazo = ?, corrigir_ipca = ?, ipca_desde = ?, dono = ?, moeda = ?, orcamento = ?, ida = ?, secreta = ? WHERE id = ?')
+      .bind(nome, icone, alvo, prazo, ipca, desde, dono, moeda, orcamento, ida, secreta, id).run();
     return json({ id });
   }
   const ipca = moeda === 'BRL' && b.corrigir_ipca ? 1 : 0;
-  const r = await env.DB.prepare('INSERT INTO metas (dono, nome, icone, alvo_centavos, prazo, corrigir_ipca, ipca_desde, moeda, orcamento, ida, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
-    .bind(dono, nome, icone, alvo, prazo, ipca, ipca ? desdeDoApp ?? mes : null, moeda, orcamento, ida, eu.id).first();
+  const secreta = dono !== 'casal' && b.secreta ? 1 : 0;
+  const r = await env.DB.prepare('INSERT INTO metas (dono, nome, icone, alvo_centavos, prazo, corrigir_ipca, ipca_desde, moeda, orcamento, ida, criado_por, secreta, ocasiao) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
+    .bind(dono, nome, icone, alvo, prazo, ipca, ipca ? desdeDoApp ?? mes : null, moeda, orcamento, ida, eu.id, secreta, ocasiao).first();
   return json({ id: r.id }, 201);
 }
 
@@ -425,6 +603,7 @@ async function apagarMeta(env, eu, id) {
     env.DB.prepare('DELETE FROM metas WHERE id = ?').bind(id),
   ]);
   await env.DB.prepare('UPDATE cartelas SET meta_id = NULL WHERE meta_id = ?').bind(id).run().catch(() => {});
+  await env.DB.prepare('UPDATE desejos SET meta_id = NULL WHERE meta_id = ?').bind(id).run().catch(() => {});
   return json({ ok: true });
 }
 
@@ -631,7 +810,10 @@ function deBase64(t) {
   return b;
 }
 
-async function lerFoto(env, metaId) {
+async function lerFoto(env, eu, metaId) {
+  // a foto de uma meta secreta só sai para quem a criou
+  const meta = await env.DB.prepare('SELECT dono, secreta FROM metas WHERE id = ?').bind(metaId).first();
+  if (meta?.secreta && meta.dono !== String(eu.id)) throw new Erro(404, 'Meta sem foto');
   const f = await env.DB.prepare('SELECT tipo, dados FROM fotos_meta WHERE meta_id = ?').bind(metaId).first();
   if (!f) throw new Erro(404, 'Meta sem foto');
   return new Response(deBase64(f.dados), { headers: { 'Content-Type': f.tipo, 'Cache-Control': 'private, no-store', ...cors() } });
@@ -1259,10 +1441,13 @@ function mesAnterior(ym) {
 async function criarCartela(req, env, eu) {
   const b = await corpo(req);
   if (!Array.isArray(b.valores) || b.valores.length < 2 || b.valores.length > 80) throw new Erro(400, 'A cartela precisa ter de 2 a 80 casas');
+  // 'semanas': desafio das 52 semanas (uma casa por semana); senão, a cartela da viagem
+  const tipo = b.tipo === 'semanas' ? 'semanas' : 'cartela';
+  if (tipo === 'semanas' && b.valores.length !== 52) throw new Erro(400, 'O desafio precisa ter 52 semanas');
   const valores = b.valores.map((v) => inteiro(v, 100, 100_000, 'valor da casa'));
   const meta = b.meta_id == null ? null : (await metaPermitida(env, eu, inteiro(b.meta_id, 1, Number.MAX_SAFE_INTEGER, 'meta'))).id;
-  const r = await env.DB.prepare('INSERT INTO cartelas (meta_id, valores, criado_por) VALUES (?, ?, ?) RETURNING id')
-    .bind(meta, JSON.stringify(valores), eu.id).first();
+  const r = await env.DB.prepare('INSERT INTO cartelas (meta_id, valores, criado_por, tipo) VALUES (?, ?, ?, ?) RETURNING id')
+    .bind(meta, JSON.stringify(valores), eu.id, tipo).first();
   return json({ id: r.id }, 201);
 }
 
@@ -1276,7 +1461,7 @@ async function apagarCartela(env, id) {
 }
 
 async function riscarCasa(req, env, eu, cartelaId, casa) {
-  const c = await env.DB.prepare('SELECT valores FROM cartelas WHERE id = ?').bind(cartelaId).first();
+  const c = await env.DB.prepare('SELECT valores, tipo FROM cartelas WHERE id = ?').bind(cartelaId).first();
   if (!c) throw new Erro(404, 'Cartela não encontrada');
   const valor = JSON.parse(c.valores)[casa];
   if (!valor) throw new Erro(404, 'Casa não encontrada');
@@ -1301,8 +1486,8 @@ async function riscarCasa(req, env, eu, cartelaId, casa) {
   // registra o aporte do valor da casa, com a data de hoje, e risca a casa junto (tudo ou nada)
   try {
     const r = await env.DB.batch([
-      env.DB.prepare("INSERT INTO movimentos (pessoa_id, ativo, data, tipo, valor_centavos, origem, obs) VALUES (?, 'TESOURO_RESERVA', ?, 'aporte', ?, 'manual', 'Cartela da viagem') RETURNING id")
-        .bind(eu.id, hojeBR(), valor),
+      env.DB.prepare("INSERT INTO movimentos (pessoa_id, ativo, data, tipo, valor_centavos, origem, obs) VALUES (?, 'TESOURO_RESERVA', ?, 'aporte', ?, 'manual', ?) RETURNING id")
+        .bind(eu.id, hojeBR(), valor, c.tipo === 'semanas' ? `52 semanas: semana ${casa + 1}` : 'Cartela da viagem'),
       env.DB.prepare('INSERT INTO cartela_casas (cartela_id, casa, movimento_id, pessoa_id) VALUES (?, ?, last_insert_rowid(), ?)').bind(cartelaId, casa, eu.id),
     ]);
     return json({ ok: true, movimento_id: r[0].results[0].id }, 201);

@@ -1,5 +1,7 @@
 // Desafios do mês do casal ("um mês sem delivery"...). No fim, o que economizaram pode virar aporte.
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../equivalent.dart';
@@ -26,7 +28,8 @@ String challengeEmoji(String title) => challengeIdeas.where((i) => i.$1 == title
 
 String _monthOf(String ym) => monthName('$ym-01');
 
-/// Cartão da aba Desafios: o desafio do mês, os concluídos e as sugestões para começar um.
+/// Cartão da aba Desafios: o desafio do mês em poucas linhas. As sugestões ficam atrás de "Novo desafio" e o
+/// histórico de todos os desafios, no ícone do topo.
 class ChallengeCard extends StatelessWidget {
   final AppState s;
   const ChallengeCard(this.s, {super.key});
@@ -40,64 +43,159 @@ class ChallengeCard extends StatelessWidget {
     // os deste mês e os de meses que passaram sem resposta
     final pending = d.challenges.where((c) => c.active && c.month.compareTo(ym) <= 0).toList();
     final closed = d.challenges.where((c) => c.month == ym && !c.active).toList();
-    final done = d.challenges.where((c) => c.done).toList();
-    final saved = done.fold(0, (a, c) => a + (c.savedCents ?? 0));
-    final ideas = [for (final i in challengeIdeas) if (!d.challenges.any((c) => c.month == ym && c.title == i.$1)) i];
-    final chips = <Widget>[
-      for (final (title, emoji) in ideas) ActionChip(label: Text('$emoji $title'), onPressed: () => _start(context, s, title)),
-      ActionChip(avatar: const Icon(Icons.edit_outlined, size: 16), label: const Text('Outro'), onPressed: () => _start(context, s, null)),
-    ];
     return SectionCard(
       title: 'Desafio do mês',
-      trailing: done.isEmpty
+      trailing: d.challenges.isEmpty
           ? null
-          : Text('${done.length} ${done.length == 1 ? 'feito' : 'feitos'}${saved > 0 ? ' · ${money(saved / 100)}' : ''}',
-              style: numStyle(t.labelLarge, weight: FontWeight.w600, color: Palette.gain(context))),
+          : IconButton(tooltip: 'Todos os desafios', onPressed: () => showChallengeHistory(context, s), icon: const Icon(Icons.history, size: 22)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (final c in pending) _ActiveChallenge(s, c),
         for (final c in closed)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(children: [
-              Text(c.done ? '✅' : '➖', style: const TextStyle(fontSize: 18)),
+              Text(c.done ? '✅' : '➖', style: const TextStyle(fontSize: 16)),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(c.done ? c.title : '${c.title} (não deu)', style: t.bodyMedium?.copyWith(color: c.done ? null : muted)),
+                child: Text(c.done ? c.title : '${c.title} (não deu)',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyMedium?.copyWith(color: c.done ? null : muted)),
               ),
               if (c.done && (c.savedCents ?? 0) > 0) Text(money(c.savedCents! / 100), style: numStyle(t.bodyMedium)),
             ]),
           ),
         if (pending.isEmpty) ...[
-          if (closed.isNotEmpty) const SizedBox(height: 8),
-          Text(
-            closed.isEmpty
-                ? 'Escolham um desafio para ${_monthOf(ym)}. No fim do mês, o que economizarem vira aporte.'
-                : 'Querem mais um desafio em ${_monthOf(ym)}?',
-            style: t.bodyMedium?.copyWith(color: muted),
-          ),
-          const SizedBox(height: 10),
           if (closed.isEmpty)
-            Wrap(spacing: 8, runSpacing: 6, children: chips)
-          else
-            // depois do primeiro desafio do mês, as sugestões ficam numa linha só (deslizando para o lado)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [for (final c in chips) Padding(padding: const EdgeInsets.only(right: 8), child: c)]),
+            Text('Escolham um desafio para ${_monthOf(ym)}. O que economizarem vira aporte.', style: t.bodyMedium?.copyWith(color: muted)),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: () => _showIdeas(context, s),
+                icon: const Icon(Icons.add, size: 18),
+                label: Text(closed.isEmpty ? 'Novo desafio' : 'Mais um'),
+              ),
             ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => surpriseChallenge(context, s),
+                icon: const Icon(Icons.casino_outlined, size: 18),
+                label: const Text('Surpresa'),
+              ),
+            ),
+          ]),
         ],
       ]),
     );
   }
 }
 
+/// Sugestões que ainda não foram usadas no mês (ou todas, se já usaram todas).
+List<(String, String)> _freeIdeas(AppData d) {
+  final ym = d.today.substring(0, 7);
+  final free = [for (final i in challengeIdeas) if (!d.challenges.any((c) => c.month == ym && c.title == i.$1)) i];
+  return free.isEmpty ? challengeIdeas : free;
+}
+
+/// Sorteia uma sugestão e abre para começar ("Surpreenda a gente").
+Future<void> surpriseChallenge(BuildContext context, AppState s, {math.Random? random}) {
+  final ideas = _freeIdeas(s.data!);
+  final pick = ideas[(random ?? math.Random()).nextInt(ideas.length)];
+  return _start(context, s, pick.$1, surprise: true);
+}
+
+/// As sugestões para começar um desafio, numa folha que sobe de baixo.
+Future<void> _showIdeas(BuildContext context, AppState s) async {
+  final title = await showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    builder: (c) {
+      final t = Theme.of(c).textTheme;
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Novo desafio', style: t.headlineSmall),
+            const SizedBox(height: 4),
+            Text('Vale para o mês todo, para os dois.', style: t.bodyMedium?.copyWith(color: Palette.muted(c))),
+            const SizedBox(height: 16),
+            Wrap(spacing: 8, runSpacing: 6, children: [
+              for (final (title, emoji) in _freeIdeas(s.data!)) ActionChip(label: Text('$emoji $title'), onPressed: () => Navigator.pop(c, title)),
+              ActionChip(avatar: const Icon(Icons.edit_outlined, size: 16), label: const Text('Outro'), onPressed: () => Navigator.pop(c, '')),
+            ]),
+          ]),
+        ),
+      );
+    },
+  );
+  if (title == null || !context.mounted) return;
+  await _start(context, s, title.isEmpty ? null : title);
+}
+
+/// Todos os desafios, do mais novo ao mais antigo, com o que deu certo e o total economizado.
+Future<void> showChallengeHistory(BuildContext context, AppState s) => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) {
+        final d = s.data!;
+        final t = Theme.of(c).textTheme;
+        final muted = Palette.muted(c);
+        final list = [...d.challenges]..sort((a, b) => a.month == b.month ? b.id.compareTo(a.id) : b.month.compareTo(a.month));
+        final done = list.where((x) => x.done).length;
+        final saved = list.fold(0, (a, x) => a + (x.done ? x.savedCents ?? 0 : 0));
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          maxChildSize: 0.9,
+          builder: (_, scroll) => ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(24, 0, 24, 24), children: [
+            Text('Todos os desafios', style: t.headlineSmall),
+            const SizedBox(height: 4),
+            Text(
+              [
+                '${list.length} ${list.length == 1 ? 'desafio' : 'desafios'}',
+                '$done ${done == 1 ? 'deu certo' : 'deram certo'}',
+                if (saved > 0) '${money(saved / 100)} economizados',
+              ].join(' · '),
+              style: numStyle(t.bodyMedium, weight: FontWeight.w500, color: muted),
+            ),
+            const SizedBox(height: 12),
+            for (var i = 0; i < list.length; i++) ...[
+              if (i == 0 || list[i].month != list[i - 1].month)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12, bottom: 4),
+                  child: Text('${cap(_monthOf(list[i].month))} de ${list[i].month.substring(0, 4)}', style: t.labelLarge?.copyWith(color: muted)),
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  Text(challengeEmoji(list[i].title), style: const TextStyle(fontSize: 20)),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(list[i].title, style: t.bodyLarge)),
+                  Text(
+                    list[i].done
+                        ? ((list[i].savedCents ?? 0) > 0 ? money(list[i].savedCents! / 100) : 'Deu certo')
+                        : list[i].active
+                        ? 'Em andamento'
+                        : 'Não deu',
+                    style: numStyle(t.bodyMedium, color: list[i].done ? Palette.gain(c) : muted),
+                  ),
+                ]),
+              ),
+            ],
+          ]),
+        );
+      },
+    );
+
 /// Começar um desafio: o título (escolhido ou escrito) e, se quiserem, quanto esperam economizar.
-Future<void> _start(BuildContext context, AppState s, String? title) async {
+Future<void> _start(BuildContext context, AppState s, String? title, {bool surprise = false}) async {
   final name = TextEditingController(text: title ?? '');
   final estimate = TextEditingController();
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
-      title: Text(title == null ? 'Novo desafio' : '${challengeEmoji(title)} $title'),
+      title: Text(title == null ? 'Novo desafio' : '${surprise ? 'Que tal este? ' : ''}${challengeEmoji(title)} $title'),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (title == null) ...[
           TextField(
@@ -139,6 +237,13 @@ class _ActiveChallenge extends StatelessWidget {
   final Challenge c;
   const _ActiveChallenge(this.s, this.c);
 
+  Future<void> _failed(BuildContext context) async {
+    final err = await s.run((api) => api.updateChallenge(c.id, status: 'nao_deu'));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? 'Tudo bem. Tentem de novo, ou outro desafio, quando quiserem.')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = s.data!;
@@ -150,69 +255,72 @@ class _ActiveChallenge extends StatelessWidget {
     final last = DateTime.utc(int.parse(ym.substring(0, 4)), int.parse(ym.substring(5, 7)) + 1, 0).day;
     final left = last - day;
     final goal = c.estimateCents == null || c.estimateCents == 0 ? '' : ' · meta: ${money(c.estimateCents! / 100)}';
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(color: Palette.soft(context), borderRadius: BorderRadius.circular(16)),
+    // uma linha: o desafio, quanto falta e o "Conseguimos!"; "Não deu" e apagar ficam no menu. O desafio de um mês
+    // que já passou mostra os dois botões, porque espera a resposta.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Text(challengeEmoji(c.title), style: const TextStyle(fontSize: 26)),
-          const SizedBox(width: 12),
+          Text(challengeEmoji(c.title), style: const TextStyle(fontSize: 22)),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(c.title, style: t.titleSmall),
+              Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
               Text(
                 past
-                    ? 'Como foi o desafio de ${_monthOf(c.month)}?'
+                    ? 'Como foi em ${_monthOf(c.month)}?'
                     : left == 0
                     ? 'Último dia!$goal'
                     : 'Faltam $left ${left == 1 ? 'dia' : 'dias'}$goal',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: numStyle(t.bodySmall, weight: FontWeight.w400, color: muted),
               ),
             ]),
           ),
+          // só o troféu, para o nome do desafio caber num celular estreito
+          if (!past)
+            IconButton.filledTonal(
+              tooltip: 'Conseguimos!',
+              onPressed: () => _finish(context, s, c),
+              icon: const Icon(Icons.emoji_events_outlined),
+            ),
           PopupMenuButton<String>(
             tooltip: 'Mais opções',
-            onSelected: (_) async {
+            onSelected: (v) async {
+              if (v == 'nao_deu') return _failed(context);
               final err = await s.run((api) => api.deleteChallenge(c.id));
               if (err != null && context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
             },
-            itemBuilder: (_) => const [PopupMenuItem(value: 'apagar', child: Text('Apagar desafio'))],
+            itemBuilder: (_) => [
+              if (!past) const PopupMenuItem(value: 'nao_deu', child: Text('Não deu')),
+              const PopupMenuItem(value: 'apagar', child: Text('Apagar desafio')),
+            ],
           ),
         ]),
-        if (!past) ...[
-          const SizedBox(height: 10),
+        if (!past)
           Padding(
-            padding: const EdgeInsets.only(right: 10),
+            padding: const EdgeInsets.only(top: 6, right: 12),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(99),
-              child: LinearProgressIndicator(value: day / last, minHeight: 6, backgroundColor: Theme.of(context).colorScheme.surface),
+              child: LinearProgressIndicator(value: day / last, minHeight: 4, backgroundColor: Palette.soft(context)),
             ),
-          ),
-        ],
-        const SizedBox(height: 10),
-        Padding(
-          padding: const EdgeInsets.only(right: 10),
-          child: Row(children: [
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: () => _finish(context, s, c),
-                icon: const Icon(Icons.emoji_events_outlined),
-                label: const Text('Conseguimos!'),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: () => _finish(context, s, c),
+                  icon: const Icon(Icons.emoji_events_outlined),
+                  label: const Text('Conseguimos!'),
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            TextButton(
-              onPressed: () async {
-                final err = await s.run((api) => api.updateChallenge(c.id, status: 'nao_deu'));
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? 'Tudo bem. Tentem de novo, ou outro desafio, quando quiserem.')));
-                }
-              },
-              child: const Text('Não deu'),
-            ),
-          ]),
-        ),
+              const SizedBox(width: 8),
+              TextButton(onPressed: () => _failed(context), child: const Text('Não deu')),
+            ]),
+          ),
       ]),
     );
   }

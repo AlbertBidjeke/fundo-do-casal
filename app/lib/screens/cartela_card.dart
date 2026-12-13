@@ -14,8 +14,8 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'summary_sheet.dart';
 
-/// A cartela que aparece: a mais nova.
-SavingsCard? currentCard(AppData d) => d.cards.isEmpty ? null : d.cards.last;
+/// A cartela que aparece: a mais nova (o desafio das 52 semanas tem o cartão dele).
+SavingsCard? currentCard(AppData d) => d.cards.where((c) => !c.weekly).lastOrNull;
 
 /// Casa que um aporte novo pode riscar sozinho: a primeira livre do mesmo valor. O aporte do mês (aberto pelo lembrete
 /// ou no valor principal) não conta como extra.

@@ -18,7 +18,8 @@ import java.time.temporal.ChronoUnit
  *  - cancelamento grátis de uma compra (3 dias antes);
  *  - tarefa do checklist (3 dias antes);
  *  - dia de comprar moeda do plano de câmbio (no próprio dia);
- *  - vencimento de um investimento meu, como CDB ou LCI (7 dias antes).
+ *  - vencimento de um investimento meu, como CDB ou LCI (7 dias antes);
+ *  - datas do casal: aniversário da outra pessoa e de namoro (3 semanas antes, para dar tempo de guardar).
  * O app manda a lista (tipo, id, data, descrição) sempre que os dados mudam. Nenhum valor vai para a notificação,
  * e a tela bloqueada só mostra o tipo do aviso (a descrição aparece com o celular desbloqueado).
  */
@@ -31,13 +32,15 @@ object Deadlines {
         CANCELAR(3, 100, "Prazo de cancelamento"),
         TAREFA(3, 20000, "Checklist da viagem"),
         CAMBIO(0, 30000, "Plano de câmbio"),
-        VENCIMENTO(7, 40000, "Vencimento de investimento");
+        VENCIMENTO(7, 40000, "Vencimento de investimento"),
+        DATA(21, 50000, "Data do casal");
 
         companion object {
             fun of(s: String?) = when (s) {
                 "tarefa" -> TAREFA
                 "cambio" -> CAMBIO
                 "vencimento" -> VENCIMENTO
+                "data" -> DATA
                 else -> CANCELAR
             }
         }
@@ -124,7 +127,7 @@ object Deadlines {
     private fun post(ctx: Context, it: Item, days: Long) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Prazos e vencimentos", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Cancelamento grátis, tarefas do checklist, o dia de comprar moeda e o vencimento dos investimentos"
+            description = "Cancelamento grátis, tarefas do checklist, o dia de comprar moeda, o vencimento dos investimentos e as datas do casal"
         })
         val open = PendingIntent.getActivity(
             ctx, 8,
@@ -141,6 +144,7 @@ object Deadlines {
             Kind.TAREFA -> "Checklist da viagem: prazo $whenText" to it.label
             Kind.CAMBIO -> "Dia de comprar moeda" to "${it.label}. Abra o app para ver quanto."
             Kind.VENCIMENTO -> "Investimento vence $whenText" to "${it.label}: o dinheiro volta para a conta. Decidam para onde ele vai."
+            Kind.DATA -> "${it.label} $whenText" to "Que tal já ir guardando para comemorar? O app ajuda com uma meta."
         }
         fun builder() = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_fundo)

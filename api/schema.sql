@@ -9,7 +9,10 @@ CREATE TABLE IF NOT EXISTS pessoas (
   dia_lembrete INTEGER NOT NULL DEFAULT 5,  -- 1 a 28: dia fixo; 101 a 105: 1º a 5º dia útil; 199: último dia útil
   lembrete_ativo INTEGER NOT NULL DEFAULT 1,
   valores_rapidos TEXT NOT NULL DEFAULT '[10000,15000,20000]',
-  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  cor TEXT,                                 -- cor escolhida pela pessoa no app (verde, rosa, azul...); null: a de sempre
+  apelido TEXT,                             -- apelido carinhoso dado pela outra pessoa (aparece no lugar do nome)
+  aniversario TEXT                          -- MM-DD, opcional (vira lembrete e sugestão de meta de presente)
 );
 
 -- Aportes, saques e meses sem aporte.
@@ -44,7 +47,9 @@ CREATE TABLE IF NOT EXISTS metas (
   ida TEXT,                                 -- data da ida da viagem (AAAA-MM-DD), opcional
   plano_moeda TEXT,                         -- plano de compra de moeda (JSON), opcional
   criado_por INTEGER,                       -- quem criou a meta
-  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  secreta INTEGER NOT NULL DEFAULT 0,       -- meta pessoal surpresa: a outra pessoa só sabe que existe (sem nome nem valor)
+  ocasiao TEXT                              -- data do casal que gerou a meta: 'aniv:<pessoa>:<ano>' ou 'namoro:<ano>'
 );
 
 -- Checklist da viagem: tarefas com prazo opcional (o celular avisa 3 dias antes).
@@ -159,7 +164,8 @@ CREATE TABLE IF NOT EXISTS cartelas (
   meta_id INTEGER,                          -- meta que a cartela ajuda (opcional)
   valores TEXT NOT NULL,
   criado_por INTEGER,
-  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  tipo TEXT NOT NULL DEFAULT 'cartela'      -- 'cartela' ou 'semanas' (desafio das 52 semanas: a casa k é a semana k + 1)
 );
 -- Casa riscada e o aporte que a riscou: se o aporte for apagado, a casa fica livre de novo (e volta se ele for desfeito).
 CREATE TABLE IF NOT EXISTS cartela_casas (
@@ -169,6 +175,39 @@ CREATE TABLE IF NOT EXISTS cartela_casas (
   pessoa_id INTEGER NOT NULL,
   marcado_em TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (cartela_id, casa)
+);
+
+-- Lista de desejos do casal: o que cada um sonha fazer ou ter. Quando os dois curtem, pode virar meta.
+CREATE TABLE IF NOT EXISTS desejos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  titulo TEXT NOT NULL,
+  preco_centavos INTEGER,                   -- opcional
+  link TEXT,                                -- opcional (https)
+  meta_id INTEGER,                          -- a meta em que virou (opcional)
+  criado_por INTEGER NOT NULL,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS desejo_curtidas (
+  desejo_id INTEGER NOT NULL,
+  pessoa_id INTEGER NOT NULL,
+  PRIMARY KEY (desejo_id, pessoa_id)
+);
+
+-- Carinho num aporte da outra pessoa (um emoji por pessoa e aporte).
+CREATE TABLE IF NOT EXISTS reacoes (
+  movimento_id INTEGER NOT NULL,
+  pessoa_id INTEGER NOT NULL,
+  emoji TEXT NOT NULL,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (movimento_id, pessoa_id)
+);
+
+-- Avisos do celular ("Ela guardou dinheiro", "Ele mandou 💜"): um link secreto que só devolve quem, quando e o emoji,
+-- nunca valores. O celular consulta algumas vezes por dia. Só o resumo (SHA-256) do segredo fica guardado.
+CREATE TABLE IF NOT EXISTS avisos (
+  pessoa_id INTEGER PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Cotações em reais (quanto vale 1 unidade da moeda), uma por dia, para a média histórica.

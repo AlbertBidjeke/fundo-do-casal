@@ -7,6 +7,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'conquistas.dart' show medals;
 import 'config.dart';
 import 'country_tips.dart';
 import 'currency.dart';
@@ -182,6 +183,9 @@ class Home extends StatefulWidget {
   @override
   State<Home> createState() => _HomeState();
 }
+
+/// Ids das medalhas que o casal já ganhou (para a bolinha da aba Desafios).
+List<String> _wonMedals(AppData d) => [for (final m in medals(d)) if (m.won) m.id];
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   String _tab = 'carteiras'; // aba aberta, pelo id: a posição muda quando a outra pessoa entra
@@ -410,9 +414,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     // um mês que já passou esperando a resposta ("Como foi?")
     final summary = summaryMonth(d), review = reviewTileYear(d);
     final month = d.today.substring(0, 7);
+    // na primeira vez, guarda as medalhas que já tinham, para a bolinha só aparecer com uma nova
+    if (seen.medalsUnset) WidgetsBinding.instance.addPostFrameCallback((_) => seen.sawMedals(_wonMedals(d)));
     final dots = {
       'casal': (summary != null && seen.newSummary(summary)) || (review != null && seen.newReview(review)),
-      'desafios': d.challenges.any((c) => c.active && c.month.compareTo(month) < 0),
+      'desafios': d.challenges.any((c) => c.active && c.month.compareTo(month) < 0) || seen.newMedals(_wonMedals(d)),
     };
     final found = pages.indexWhere((p) => p.id == _tab);
     final tab = found < 0 ? 0 : found;

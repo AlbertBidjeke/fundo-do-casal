@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícone temático (Android 13+): só a silhueta do coração lapidado, o sistema pinta da cor do tema. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- o celular mostra só o miolo do ícone (72 de 108): o desenho fica nessa área -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.68" android:scaleY="0.68">
+        <path android:fillColor="#FF000000" android:pathData="M22.28,47.46 L33.26,30.38 L41.80,27.94 L54.00,40.14 L66.20,27.94 L74.74,30.38 L85.72,47.46 L54.00,84.06 Z"/>
+    </group>
+</vector>

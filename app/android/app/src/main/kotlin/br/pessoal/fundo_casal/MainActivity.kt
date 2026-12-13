@@ -110,6 +110,22 @@ class MainActivity : FlutterFragmentActivity() {
                         else { Updater.install(this, path); result.success("installing") }
                     }
                     "openInstallPermission" -> { Updater.openInstallPermission(this); result.success(true) }
+                    // --- avisos do casal: aportes da outra pessoa e carinhos (sem valores) ---
+                    "setPartnerNews" -> {
+                        val url = call.argument<String>("url")
+                        when {
+                            url == null || notifGranted() || Reminder.asked(this) -> { PartnerNews.set(this, url); result.success(notifGranted()) }
+                            else -> askNotif(result) { PartnerNews.set(this, url) }
+                        }
+                    }
+                    // --- link de um desejo da lista: abre no navegador (só http/https) ---
+                    "openUrl" -> {
+                        val uri = Uri.parse(call.argument<String>("url") ?: "")
+                        if (uri.scheme == "https" || uri.scheme == "http") {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            result.success(true)
+                        } else result.success(false)
+                    }
                     else -> result.notImplemented()
                 }
             } catch (e: Exception) {

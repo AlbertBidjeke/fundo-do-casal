@@ -7,6 +7,7 @@ import '../model.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'rate_choice.dart';
 
 /// Uma meta na linha do tempo: em quantos meses chega (0 = já chegou; null = mais de 50 anos).
 class TimelineStop {
@@ -54,7 +55,9 @@ class GoalTimelineCard extends StatelessWidget {
                   'com a divisão do fundo de vocês:',
           style: t.bodyMedium?.copyWith(color: muted),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
+        RateChoice(s),
+        const SizedBox(height: 4),
         for (var i = 0; i < stops.length; i++) _StopRow(stops[i], d.today.substring(0, 7), last: i == stops.length - 1),
       ]),
     );

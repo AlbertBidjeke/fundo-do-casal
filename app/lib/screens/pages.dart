@@ -13,10 +13,12 @@ import '../widgets.dart';
 import 'all_together.dart';
 import 'aporte_sheet.dart';
 import 'cartela_card.dart';
+import 'conquistas_cards.dart';
 import 'challenges.dart';
 import 'couple_cards.dart';
 import 'goals.dart';
 import 'investments.dart';
+import 'love.dart';
 import 'month_turn.dart';
 import 'programado_card.dart';
 import 'readjust_card.dart';
@@ -119,6 +121,7 @@ class PersonPage extends StatelessWidget {
         if (mine) AnniversaryCard(s), // na semana em que o fundo faz anos
         if (mine) MonthTurnPrompt(s), // do dia 1 ao 10: a virada do mês em 3 passos
         if (mine) SinceLastCard(s),
+        if (mine) LoveCard(s), // carinhos recebidos e o aporte da outra pessoa esperando um
         if (mine) PendingAportesCard(s),
         HeroCard(now, gradient: Palette.hero(idx), title: mine ? 'MINHA CARTEIRA · TESOURO RESERVA' : 'CARTEIRA DE ${person.name.toUpperCase()}'),
         if (streak > 0) StreakChip(streak, ''),
@@ -140,7 +143,10 @@ class PersonPage extends StatelessWidget {
           child: moves.isEmpty
               ? Text(mine ? 'Nenhum aporte ainda. Toque em "Registrar" para começar.' : '${cap(person.name)} ainda não registrou aportes.')
               : Column(children: [
-                  for (final m in moves.take(24)) MovementTile(m, onTap: mine ? () => showMovementEditor(context, s, m) : null),
+                  for (final m in moves.take(24)) ...[
+                    MovementTile(m, onTap: mine ? () => showMovementEditor(context, s, m) : null),
+                    ReactionBar(s, m),
+                  ],
                   if (moves.length > 24) Padding(padding: const EdgeInsets.all(8), child: Text('+ ${moves.length - 24} registros mais antigos')),
                 ]),
         ),
@@ -267,8 +273,10 @@ class CouplePage extends StatelessWidget {
           child: d.movements.isEmpty
               ? const Text('Nenhum registro ainda.')
               : Column(children: [
-                  for (final m in d.movements.reversed.take(8))
+                  for (final m in d.movements.reversed.take(8)) ...[
                     MovementTile(m, who: cap(d.person(m.personId).name), whoColor: Palette.person(context, personIndex(d, m.personId))),
+                    ReactionBar(s, m),
+                  ],
                 ]),
         ),
       ]),
@@ -276,8 +284,8 @@ class CouplePage extends StatelessWidget {
   }
 }
 
-/// Aba Desafios: o que o casal faz para guardar e o que já conquistou (sequência, desafio do mês, cartela,
-/// calendário de aportes e marcos). O dinheiro e os relatórios dele (resumo do mês, retrospectiva, inflação)
+/// Aba Desafios: o que o casal faz para guardar e o que já conquistou (sequência, calendário de aportes, desafio do
+/// mês, 52 semanas, cartela, medalhas, recordes e marcos). O dinheiro e os relatórios dele (resumo do mês, retrospectiva, inflação)
 /// ficam na aba Casal.
 class ChallengesPage extends StatelessWidget {
   final AppState s;
@@ -291,9 +299,12 @@ class ChallengesPage extends StatelessWidget {
       onRefresh: s.refresh,
       child: ListView(padding: const EdgeInsets.only(top: 4, bottom: 104), children: [
         if (streak > 0) StreakChip(streak, 'juntos'),
-        ChallengeCard(s),
-        CartelaCard(s),
         AportesCalendarCard(s),
+        ChallengeCard(s),
+        WeeksCard(s),
+        CartelaCard(s),
+        MedalsCard(s),
+        RecordsCard(s),
         MilestonesCard(s),
       ]),
     );

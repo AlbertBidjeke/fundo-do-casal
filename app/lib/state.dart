@@ -10,6 +10,7 @@ import 'business_days.dart';
 import 'calc.dart';
 import 'currency.dart';
 import 'destination.dart';
+import 'focus.dart';
 import 'fund_split.dart';
 import 'home_widget.dart';
 import 'inflation.dart';
@@ -18,6 +19,7 @@ import 'model.dart';
 import 'native.dart';
 import 'plan.dart';
 import 'since_last.dart';
+import 'theme.dart';
 
 /// Preferência local: notificação do resumo do mês (ligada por padrão).
 const summaryPrefKey = 'resumo_mensal';
@@ -63,6 +65,7 @@ class AppState extends ChangeNotifier {
       final d = await api.load();
       await _loadGoalViews();
       data = d;
+      Palette.choose(personColorKeys([for (final p in d.people) p.color])); // a cor que cada um escolheu
       selic = SelicIndex(d.selic);
       portfolio = Portfolio(d.movements, selic!, d.today);
       _splits.clear();
@@ -72,12 +75,17 @@ class AppState extends ChangeNotifier {
         ..clear()
         ..addAll(d.yearVsUsd);
       unawaited(saveOfflineCopy(d)); // conversor e dicas do país sem internet
+      if (!_focusLoaded) {
+        _focusLoaded = true;
+        unawaited(loadFocusPrefs()); // Selic esperada pelo mercado, direto do Banco Central
+      }
       updateDestination(d); // cores do destino perto da viagem
       await Native.setReminder(on: d.me.reminderOn, day: d.me.reminderDay, doneMonth: lastDoneMonth(d), dates: reminderDates(d.today, d.me.reminderDay));
       await Native.setSummary(on: (await SharedPreferences.getInstance()).getBool(summaryPrefKey) ?? true);
       // vencimento só do que ainda tem dinheiro (resgatado antes, sem aviso)
       await Native.setDeadlines(nativeDeadlines(d, open: (i) => (investments?.valueAt(i, d.today).gross ?? 0) > 0.005));
       await Native.setWidget(homeWidgetData(this)); // contagem da viagem e % da meta, sem valores
+      unawaited(_syncPartnerNews());
     } on ApiError catch (e) {
       if (e.unauthorized) {
         await logout(revoke: false);
@@ -98,6 +106,8 @@ class AppState extends ChangeNotifier {
     await Native.setSummary(on: false);
     await Native.setDeadlines(const []);
     await Native.setWidget(const {});
+    await Native.setPartnerNews(null); // o servidor também apaga o link ao sair
+    await (await SharedPreferences.getInstance()).remove(_newsLinkedKey);
     data = null;
     portfolio = null;
     _splits.clear();
@@ -106,6 +116,35 @@ class AppState extends ChangeNotifier {
     sinceLast = null;
     loggedOut = true;
     notifyListeners();
+  }
+
+  /// Avisos do casal no celular ("Ela guardou dinheiro 💜"): ligados por padrão.
+  static const partnerNewsKey = 'avisos_casal';
+  static const _newsLinkedKey = 'avisos_casal_em';
+
+  Future<bool> partnerNewsOn() async => (await SharedPreferences.getInstance()).getBool(partnerNewsKey) ?? true;
+
+  Future<void> setPartnerNews(bool on) async {
+    await (await SharedPreferences.getInstance()).setBool(partnerNewsKey, on);
+    await _syncPartnerNews();
+  }
+
+  /// Liga ou desliga o link dos avisos. Ligado, troca o link uma vez por semana (se o celular perdeu o link, volta).
+  Future<void> _syncPartnerNews() async {
+    if (!Native.available || data?.partner == null) return;
+    final p = await SharedPreferences.getInstance();
+    final on = p.getBool(partnerNewsKey) ?? true;
+    final linked = p.getString(_newsLinkedKey);
+    try {
+      if (on && (linked == null || DateTime.now().difference(DateTime.parse(linked)).inDays >= 7)) {
+        await Native.setPartnerNews(await api.createNotifyLink());
+        await p.setString(_newsLinkedKey, DateTime.now().toIso8601String());
+      } else if (!on && linked != null) {
+        await Native.setPartnerNews(null);
+        await p.remove(_newsLinkedKey);
+        await api.deleteNotifyLink();
+      }
+    } catch (_) {/* sem internet: tenta de novo na próxima vez que os dados carregarem */}
   }
 
   /// Executa uma alteração no servidor e recarrega os dados.
@@ -120,7 +159,47 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  double get monthlyRate => selic?.expectedMonthlyRate() ?? 0.0;
+  /// Rendimento mensal das projeções: o da Selic de hoje ou, se o casal escolheu, o da Selic que o mercado espera
+  /// para os próximos 2 anos (Boletim Focus).
+  double get monthlyRate => (useFocus ? focusMonthlyRate : null) ?? todayMonthlyRate;
+
+  /// Rendimento mensal com a Selic de hoje (média dos últimos 21 dias úteis).
+  double get todayMonthlyRate => selic?.expectedMonthlyRate() ?? 0.0;
+
+  /// Selic esperada pelo mercado (Boletim Focus), buscada pelo celular. null: ainda não buscou ou sem internet.
+  FocusSelic? focus;
+
+  /// As projeções usam a Selic do Focus (escolha guardada no celular).
+  bool useFocus = false;
+  static const _useFocusKey = 'projecao_focus';
+  bool _focusLoaded = false;
+
+  double? get focusMonthlyRate {
+    final f = focus, d = data;
+    return f == null || d == null ? null : f.monthlyRate(d.today.substring(0, 7));
+  }
+
+  /// Escolhe a Selic das projeções: a de hoje ou a do Focus.
+  Future<void> setUseFocus(bool on) async {
+    useFocus = on;
+    _paceForecast = null;
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool(_useFocusKey, on);
+  }
+
+  /// Lê a escolha e o Focus guardados e busca o Focus novo no Banco Central (no máximo a cada 12 horas).
+  Future<void> loadFocusPrefs() async {
+    useFocus = (await SharedPreferences.getInstance()).getBool(_useFocusKey) ?? false;
+    focus = await loadFocus();
+    _paceForecast = null;
+    notifyListeners();
+    final fresh = await refreshFocus();
+    if (fresh != null && fresh.date != focus?.date) {
+      focus = fresh;
+      _paceForecast = null;
+      notifyListeners();
+    }
+  }
 
   /// Valor que já conta para uma meta: a parte dela no fundo + o que já foi comprado para ela
   /// + os outros investimentos marcados para ela.
@@ -191,10 +270,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// A divisão do fundo daqui a [months] meses, com cada pessoa aportando [monthly] por mês.
-  FundSplit splitInMonths(int months, Map<int, double> monthly) {
+  /// [rate]: rendimento mensal da conta (padrão: o das projeções).
+  FundSplit splitInMonths(int months, Map<int, double> monthly, {double? rate}) {
     final d = data;
     if (d == null) return const FundSplit({}, {});
-    return splitAfter(splitGoals(d.today), fundPools(d.today), monthly, monthlyRate, splitConfig, months, start: d.today.substring(0, 7));
+    return splitAfter(splitGoals(d.today), fundPools(d.today), monthly, rate ?? monthlyRate, splitConfig, months, start: d.today.substring(0, 7));
   }
 
   /// Quanto cada pessoa aportou por mês, em média, nos últimos 3 meses (o mês atual conta).

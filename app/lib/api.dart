@@ -120,7 +120,8 @@ class Api {
   Future<void> saveSplit(Map<String, Object> cfg) => _send('PUT', '/config/divisao', cfg);
 
   /// Cartela da viagem: casas em centavos.
-  Future<void> addCard(List<int> cells, {int? goalId}) => _send('POST', '/cartelas', {'valores': cells, 'meta_id': goalId});
+  Future<void> addCard(List<int> cells, {int? goalId, bool weekly = false}) =>
+      _send('POST', '/cartelas', {'valores': cells, 'meta_id': goalId, if (weekly) 'tipo': 'semanas'});
   Future<void> deleteCard(int id) => _send('DELETE', '/cartelas/$id');
 
   /// Risca a casa. Com [movementId], usa um aporte já registrado; sem ele, registra hoje um aporte do valor da casa.
@@ -138,7 +139,8 @@ class Api {
   /// Traz de volta o que foi apagado (aporte, saque ou compra), igual ao que era.
   Future<void> undo(int id) => _send('POST', '/desfazer/$id');
 
-  Future<void> saveGoal({
+  /// Cria ou edita a meta; devolve o id dela.
+  Future<int?> saveGoal({
     int? id,
     required String name,
     required String icon,
@@ -150,8 +152,10 @@ class Api {
     String? tripDate,
     bool? inflationAdjusted, // null: o servidor mantém como está
     String? inflationSince, // AAAA-MM dos preços do valor (null: o servidor decide)
-  }) =>
-      _send(id == null ? 'POST' : 'PUT', id == null ? '/metas' : '/metas/$id', {
+    bool? secret, // meta pessoal surpresa (null: o servidor mantém)
+    String? occasion, // data do casal que gerou a meta (só ao criar)
+  }) async =>
+      ((await _send(id == null ? 'POST' : 'PUT', id == null ? '/metas' : '/metas/$id', {
         'nome': name,
         'icone': icon,
         'alvo_centavos': targetCents,
@@ -162,7 +166,9 @@ class Api {
         'ida': tripDate,
         'corrigir_ipca': ?inflationAdjusted,
         'ipca_desde': ?inflationSince,
-      });
+        'secreta': ?secret,
+        'ocasiao': ?occasion,
+      })) as Map?)?['id'] as int?;
 
   /// Pausa a meta até o mês [until] (AAAA-MM, quando ela volta), com a parte do fundo dela hoje ([cents]);
   /// [postpone] meses empurram o prazo junto. [until] null: retoma agora.
@@ -245,6 +251,34 @@ class Api {
         'lembrete_ativo': ?reminderOn,
         'valores_rapidos': ?quickCents,
       });
+
+  /// Cor da pessoa logada (chave de personColors).
+  Future<void> setColor(String key) => _send('PUT', '/me', {'cor': key});
+
+  /// Aniversário da pessoa logada (MM-DD), ou null para apagar.
+  Future<void> setBirthday(String? mmdd) => _send('PUT', '/me', {'aniversario': mmdd});
+
+  /// Apelido carinhoso para a outra pessoa (vazio ou null apaga).
+  Future<void> setNickname(int personId, String? nickname) => _send('PUT', '/pessoas/$personId/apelido', {'apelido': nickname});
+
+  /// Começo do namoro (AAAA-MM-DD), ou null para apagar.
+  Future<void> setDatingStart(String? date) => _send('PUT', '/config/namoro', {'data': date});
+
+  Future<void> addWish(String title, {int? priceCents, String? link}) =>
+      _send('POST', '/desejos', {'titulo': title, 'preco_centavos': priceCents, 'link': link});
+  Future<void> editWish(int id, {required String title, int? priceCents, String? link}) =>
+      _send('PUT', '/desejos/$id', {'titulo': title, 'preco_centavos': priceCents, 'link': link});
+  Future<void> linkWish(int id, int? goalId) => _send('PUT', '/desejos/$id', {'meta_id': goalId});
+  Future<void> deleteWish(int id) => _send('DELETE', '/desejos/$id');
+  Future<void> likeWish(int id, bool like) => _send(like ? 'POST' : 'DELETE', '/desejos/$id/curtir');
+
+  /// Carinho num aporte da outra pessoa ([emoji] null: tira).
+  Future<void> react(int movementId, String? emoji) =>
+      emoji == null ? _send('DELETE', '/movimentos/$movementId/reacao') : _send('PUT', '/movimentos/$movementId/reacao', {'emoji': emoji});
+
+  /// Link dos avisos do celular (aportes da outra pessoa e carinhos, sem valores). Devolve o link inteiro.
+  Future<String> createNotifyLink() async => '$apiBase${((await _send('POST', '/avisos', {})) as Map)['caminho']}';
+  Future<void> deleteNotifyLink() => _send('DELETE', '/avisos');
 
   /// Agenda (Google Agenda e outras): se o link está ligado e quando a agenda buscou as datas pela última vez.
   Future<Map<String, dynamic>> agendaStatus() async => ((await _send('GET', '/agenda')) as Map).cast<String, dynamic>();

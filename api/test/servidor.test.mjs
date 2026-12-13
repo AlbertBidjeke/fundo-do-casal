@@ -382,3 +382,95 @@ test('agenda: link secreto só com datas e nomes, sem valores; trocar ou desliga
   assert.equal((await ics(novo)).status, 404);
   assert.deepEqual((await a.api('GET', '/agenda', { token: ele.token })).corpo, { ativa: false });
 });
+
+test('desafio das 52 semanas: precisa de 52 casas, e cada semana guardada vira aporte com o número da semana', async () => {
+  const semanas = Array.from({ length: 52 }, (_, i) => (i + 1) * 100);
+  assert.equal((await a.api('POST', '/cartelas', { token: ele.token, corpo: { valores: semanas.slice(0, 10), tipo: 'semanas' } })).status, 400);
+  const r = await a.api('POST', '/cartelas', { token: ele.token, corpo: { valores: semanas, tipo: 'semanas' } });
+  assert.equal(r.status, 201, r.texto);
+  const casa = await a.api('POST', `/cartelas/${r.corpo.id}/casas/2`, { token: ela.token, corpo: {} });
+  assert.equal(casa.status, 201, casa.texto);
+  const d = await dados(ele);
+  const c = d.cartelas.find((x) => x.id === r.corpo.id);
+  assert.equal(c.tipo, 'semanas');
+  const mov = d.movimentos.find((m) => m.id === casa.corpo.movimento_id);
+  assert.equal(mov.valor_centavos, 300);
+  assert.equal(mov.obs, '52 semanas: semana 3');
+  // a cartela da viagem continua sendo 'cartela'
+  const v = await a.api('POST', '/cartelas', { token: ele.token, corpo: { valores: [500, 1000] } });
+  assert.equal((await dados(ele)).cartelas.find((x) => x.id === v.corpo.id).tipo, 'cartela');
+});
+test('meta secreta: a outra pessoa só sabe que existe, sem nome, valor, prazo, foto nem compras', async () => {
+  const id = await metaNova(ele, { nome: 'Presente dela', dono: 'eu', secreta: true, ocasiao: 'aniv:2:2027' });
+  const minha = await metaDe(id, ele);
+  assert.equal(minha.secreta, true);
+  assert.equal(minha.ocasiao, 'aniv:2:2027');
+  const dela = await dados(ela);
+  assert.equal(dela.metas.find((m) => m.id === id), undefined);
+  assert.deepEqual(dela.metas_secretas.find((m) => m.id === id), { id, dono: String(ele.pessoa.id) });
+  assert.ok(!JSON.stringify(dela).includes('Presente dela'));
+  assert.equal((await a.api('GET', `/metas/${id}/foto`, { token: ela.token })).status, 404);
+  assert.equal((await a.api('PUT', `/metas/${id}`, { token: ela.token, corpo: { nome: 'x', alvo_centavos: 100, prazo: mesBR() } })).status, 403);
+  // meta do casal nunca é secreta
+  const casal = await metaNova(ele, { nome: 'Do casal', secreta: true });
+  assert.equal((await metaDe(casal, ela)).secreta, false);
+  // revelar: os dois veem
+  const r = await a.api('PUT', `/metas/${id}`, { token: ele.token, corpo: { nome: 'Presente dela', alvo_centavos: 100_000_00, prazo: somarMeses(mesBR(), 12), dono: 'eu', secreta: false } });
+  assert.equal(r.status, 200, r.texto);
+  assert.equal((await metaDe(id, ela)).nome, 'Presente dela');
+});
+
+test('cor, apelido e datas: cada um escolhe a própria cor, o apelido é a outra pessoa que dá', async () => {
+  assert.equal((await a.api('PUT', '/me', { token: ele.token, corpo: { cor: 'roxo', aniversario: '02-29' } })).status, 200);
+  assert.equal((await a.api('PUT', '/me', { token: ela.token, corpo: { cor: 'roxo' } })).status, 409, 'cor repetida');
+  assert.equal((await a.api('PUT', '/me', { token: ela.token, corpo: { cor: 'neon' } })).status, 400);
+  assert.equal((await a.api('PUT', '/me', { token: ela.token, corpo: { aniversario: '02-30' } })).status, 400);
+  assert.equal((await a.api('PUT', `/pessoas/${ele.pessoa.id}/apelido`, { token: ele.token, corpo: { apelido: 'Eu mesmo' } })).status, 403);
+  assert.equal((await a.api('PUT', `/pessoas/${ele.pessoa.id}/apelido`, { token: ela.token, corpo: { apelido: 'Mozão' } })).status, 200);
+  const p = (await dados(ela)).pessoas.find((x) => x.id === ele.pessoa.id);
+  assert.deepEqual([p.cor, p.apelido, p.aniversario], ['roxo', 'Mozão', '02-29']);
+  assert.equal((await a.api('PUT', '/config/namoro', { token: ela.token, corpo: { data: '2099-01-01' } })).status, 400);
+  assert.equal((await a.api('PUT', '/config/namoro', { token: ela.token, corpo: { data: '2024-06-12' } })).status, 200);
+  assert.equal((await dados(ele)).config.namoro, '2024-06-12');
+});
+
+test('lista de desejos: quem anota já curte, e com as duas curtidas pode virar meta', async () => {
+  const r = await a.api('POST', '/desejos', { token: ela.token, corpo: { titulo: 'Show juntos', preco_centavos: 80000, link: 'https://exemplo.com/show' } });
+  assert.equal(r.status, 201, r.texto);
+  assert.equal((await a.api('POST', '/desejos', { token: ela.token, corpo: { titulo: 'x', link: 'javascript:alert(1)' } })).status, 400);
+  assert.equal((await a.api('POST', `/desejos/${r.corpo.id}/curtir`, { token: ele.token })).status, 200);
+  let w = (await dados(ele)).desejos.find((x) => x.id === r.corpo.id);
+  assert.deepEqual(w.curtidas.sort(), [ele.pessoa.id, ela.pessoa.id].sort());
+  const meta = await metaNova(ele, { nome: 'Show juntos' });
+  assert.equal((await a.api('PUT', `/desejos/${r.corpo.id}`, { token: ele.token, corpo: { meta_id: meta } })).status, 200);
+  w = (await dados(ela)).desejos.find((x) => x.id === r.corpo.id);
+  assert.equal(w.meta_id, meta);
+  assert.equal(w.titulo, 'Show juntos');
+  assert.equal((await a.api('DELETE', `/desejos/${r.corpo.id}/curtir`, { token: ele.token })).status, 200);
+  assert.deepEqual((await dados(ele)).desejos.find((x) => x.id === r.corpo.id).curtidas, [ela.pessoa.id]);
+});
+
+test('carinho no aporte: só no da outra pessoa, e o aviso do celular diz quem e o emoji, sem valores', async () => {
+  const mov = await a.api('POST', '/movimentos', { token: ela.token, corpo: { tipo: 'aporte', data: hojeBR(), valor_centavos: 12345 } });
+  assert.equal(mov.status, 201, mov.texto);
+  const id = mov.corpo.id;
+  assert.equal((await a.api('PUT', `/movimentos/${id}/reacao`, { token: ela.token, corpo: { emoji: '💜' } })).status, 403, 'no próprio aporte');
+  assert.equal((await a.api('PUT', `/movimentos/${id}/reacao`, { token: ele.token, corpo: { emoji: '🍕' } })).status, 400);
+  assert.equal((await a.api('PUT', `/movimentos/${id}/reacao`, { token: ele.token, corpo: { emoji: '💜' } })).status, 200);
+  assert.deepEqual((await dados(ela)).reacoes.filter((r) => r.movimento_id === id).map((r) => [r.pessoa_id, r.emoji]), [[ele.pessoa.id, '💜']]);
+
+  const link = (quem) => a.api('POST', '/avisos', { token: quem.token });
+  const deEle = (await link(ele)).corpo.caminho, deEla = (await link(ela)).corpo.caminho;
+  const avEle = await a.api('GET', deEle);
+  assert.equal(avEle.status, 200, avEle.texto);
+  assert.ok(avEle.corpo.aportes.some((x) => x.id === id && x.pessoa_id === ela.pessoa.id));
+  assert.ok(!avEle.texto.includes('12345'), 'sem valores');
+  const avEla = await a.api('GET', deEla);
+  assert.ok(avEla.corpo.reacoes.some((x) => x.movimento_id === id && x.emoji === '💜'));
+  assert.equal(avEla.corpo.pessoas[ele.pessoa.id], 'Mozão', 'o nome que ela vê é o apelido que deu');
+  // link novo derruba o antigo; tirar o carinho
+  await link(ele);
+  assert.equal((await a.api('GET', deEle)).status, 404);
+  assert.equal((await a.api('DELETE', `/movimentos/${id}/reacao`, { token: ele.token })).status, 200);
+  assert.equal((await dados(ela)).reacoes.filter((r) => r.movimento_id === id).length, 0);
+});

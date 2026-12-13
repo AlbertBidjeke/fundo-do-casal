@@ -35,6 +35,19 @@ class Native {
     return await _ch.invokeMethod<bool>('setSummary', {'on': on}) ?? false;
   }
 
+  /// Avisos do casal: o celular consulta o link [url] algumas vezes por dia e avisa quando a outra pessoa guarda
+  /// dinheiro ou manda carinho (sem valores). null desliga. Devolve false se o Android não deixou notificar.
+  static Future<bool> setPartnerNews(String? url) async {
+    if (!available) return false;
+    return await _ch.invokeMethod<bool>('setPartnerNews', {'url': url}) ?? false;
+  }
+
+  /// Abre um link (http/https) no navegador. Fora do Android devolve false (o app copia o link).
+  static Future<bool> openUrl(String url) async {
+    if (!available) return false;
+    return await _ch.invokeMethod<bool>('openUrl', {'url': url}) ?? false;
+  }
+
   /// Prazos da viagem: cancelamento grátis e tarefas do checklist (3 dias antes) e o dia de comprar moeda do plano.
   /// Só o tipo e a descrição, sem valores.
   static Future<void> setDeadlines(List<Map<String, Object?>> list) async {

@@ -7,21 +7,49 @@ const brand = Color(0xFF1E6B5C);
 
 bool isDark(BuildContext c) => Theme.of(c).brightness == Brightness.dark;
 
-class Palette {
-  /// Cor de cada pessoa: verde e vinho.
-  static const _people = [Color(0xFF23806C), Color(0xFFB0507A), Color(0xFF3D6FB0)];
-  static const _peopleDark = [Color(0xFF4FC2A6), Color(0xFFE58AAE), Color(0xFF7FA8E0)];
+/// Uma cor que a pessoa pode escolher: o tom no claro, no escuro e o degradê do cartão de destaque.
+class PersonColor {
+  final String label;
+  final Color light, dark;
+  final List<Color> hero;
+  const PersonColor(this.label, this.light, this.dark, this.hero);
+}
 
-  /// Degradês do cartão de destaque.
-  static const _heroes = [
-    [Color(0xFF123F37), Color(0xFF237A67)],
-    [Color(0xFF55213A), Color(0xFFA0476E)],
-    [Color(0xFF1C3354), Color(0xFF3D6FB0)],
-  ];
+/// Cores que cada pessoa pode escolher em Ajustes. As duas primeiras são as de sempre (a 1ª pessoa verde, a 2ª rosa).
+const personColors = <String, PersonColor>{
+  'verde': PersonColor('Verde', Color(0xFF23806C), Color(0xFF4FC2A6), [Color(0xFF123F37), Color(0xFF237A67)]),
+  'rosa': PersonColor('Rosa', Color(0xFFB0507A), Color(0xFFE58AAE), [Color(0xFF55213A), Color(0xFFA0476E)]),
+  'azul': PersonColor('Azul', Color(0xFF3D6FB0), Color(0xFF7FA8E0), [Color(0xFF1C3354), Color(0xFF3D6FB0)]),
+  'roxo': PersonColor('Roxo', Color(0xFF7550B0), Color(0xFFB79AEE), [Color(0xFF2E1F4D), Color(0xFF6A48A8)]),
+  'coral': PersonColor('Coral', Color(0xFFC0533B), Color(0xFFF29A82), [Color(0xFF5A2219), Color(0xFFB4513A)]),
+  'dourado': PersonColor('Dourado', Color(0xFFA6740F), Color(0xFFE8BD5C), [Color(0xFF4A3509), Color(0xFF9C6E12)]),
+};
+
+/// A cor de cada pessoa, na ordem da lista: a escolhida, ou a de sempre (verde, rosa). Duas iguais: a segunda volta
+/// para uma livre.
+List<String> personColorKeys(List<String?> chosen) {
+  const defaults = ['verde', 'rosa', 'azul'];
+  final out = <String>[];
+  for (var i = 0; i < chosen.length; i++) {
+    final want = chosen[i] != null && personColors.containsKey(chosen[i]) ? chosen[i]! : defaults[i % defaults.length];
+    out.add(!out.contains(want) ? want : [...defaults, ...personColors.keys].firstWhere((k) => !out.contains(k) && !chosen.contains(k)));
+  }
+  return out;
+}
+
+class Palette {
+  /// Cor de cada pessoa (chaves de [personColors], na ordem de d.people). O app troca quando os dados chegam.
+  static List<String> _chosen = const ['verde', 'rosa'];
+  static void choose(List<String> keys) => _chosen = keys;
+  static PersonColor _of(int i) => personColors[i < _chosen.length ? _chosen[i] : 'azul']!;
+
+  /// Degradê do cartão do casal (metas).
+  static const _coupleHero = [Color(0xFF1C3354), Color(0xFF3D6FB0)];
   static const couple = [Color(0xFF14363F), Color(0xFF1F6B5C), Color(0xFF6E3A57)];
 
-  static Color person(BuildContext c, int i) => (isDark(c) ? _peopleDark : _people)[i % _people.length];
-  static List<Color> hero(int i) => _heroes[i % _heroes.length];
+  static Color person(BuildContext c, int i) => isDark(c) ? _of(i).dark : _of(i).light;
+  /// Degradê do cartão de destaque: 0 e 1 são as pessoas (na cor de cada uma); 2, o do casal.
+  static List<Color> hero(int i) => i == 2 ? _coupleHero : _of(i).hero;
 
   static Color gain(BuildContext c) => isDark(c) ? const Color(0xFF5FD39A) : const Color(0xFF1C8A57);
   static Color loss(BuildContext c) => isDark(c) ? const Color(0xFFFF8A80) : const Color(0xFFC62828);

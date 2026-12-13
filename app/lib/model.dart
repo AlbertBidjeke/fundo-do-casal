@@ -8,12 +8,23 @@ enum MoveType { aporte, saque, pulo }
 
 class Person {
   final int id;
-  final String email, name;
+  /// [realName]: o nome que a própria pessoa escolheu; o app mostra o [nickname] dado pela outra pessoa, se houver.
+  final String email, realName;
   final String? photo;
   final int reminderDay;
   final bool reminderOn;
   final List<int> quickCents;
-  const Person(this.id, this.email, this.name, this.photo, this.reminderDay, this.reminderOn, this.quickCents);
+  /// Cor escolhida (verde, rosa, azul...); null: a de sempre.
+  final String? color;
+  /// Apelido carinhoso que a outra pessoa deu (aparece no lugar do nome).
+  final String? nickname;
+  /// Aniversário (MM-DD), opcional.
+  final String? birthday;
+  const Person(this.id, this.email, this.realName, this.photo, this.reminderDay, this.reminderOn, this.quickCents,
+      {this.color, this.nickname, this.birthday});
+
+  /// O nome que aparece no app: o apelido, ou o nome.
+  String get name => nickname ?? realName;
 
   factory Person.fromJson(Map<String, dynamic> j) => Person(
         j['id'] as int,
@@ -23,6 +34,9 @@ class Person {
         (j['dia_lembrete'] as num?)?.toInt() ?? 5,
         j['lembrete_ativo'] != false,
         ((j['valores_rapidos'] as List?) ?? const [10000, 15000, 20000]).map((e) => (e as num).toInt()).toList(),
+        color: j['cor'] as String?,
+        nickname: (j['apelido'] as String?)?.trim().isEmpty ?? true ? null : (j['apelido'] as String).trim(),
+        birthday: j['aniversario'] as String?,
       );
 }
 
@@ -108,8 +122,13 @@ class Goal {
   final String? inflationSince;
   /// Pausa (a última que foi marcada), ou null.
   final GoalPause? pause;
+  /// Meta pessoal surpresa: a outra pessoa só sabe que existe (o servidor nem manda a meta para ela).
+  final bool secret;
+  /// Data do casal que gerou a meta: 'aniv:ID:ANO' ou 'namoro:ANO' (ex.: 'aniv:2:2027').
+  final String? occasion;
   const Goal(this.id, this.owner, this.name, this.icon, this.targetCents, this.deadline, this.inflationAdjusted, this.createdAt,
-      [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy, this.inflationSince, this.pause]);
+      [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy, this.inflationSince, this.pause, this.secret = false,
+      this.occasion]);
 
   /// Pausada no mês [month] (AAAA-MM).
   bool pausedIn(String month) => pause?.covers(month) ?? false;
@@ -138,6 +157,8 @@ class Goal {
         (j['criado_por'] as num?)?.toInt(),
         j['ipca_desde'] as String?,
         GoalPause.parse(j['pausa']),
+        j['secreta'] == true,
+        j['ocasiao'] as String?,
       );
 }
 
@@ -338,8 +359,11 @@ class SavingsCard {
   final List<int> cells; // valor de cada casa, em centavos
   final Map<int, CardMark> marks; // posição da casa -> risco
   final String createdAt;
-  const SavingsCard(this.id, this.goalId, this.createdBy, this.cells, this.marks, this.createdAt);
+  /// 'cartela' (a cartela da viagem) ou 'semanas' (desafio das 52 semanas: a casa k é a semana k + 1).
+  final String kind;
+  const SavingsCard(this.id, this.goalId, this.createdBy, this.cells, this.marks, this.createdAt, {this.kind = 'cartela'});
 
+  bool get weekly => kind == 'semanas';
   int get totalCents => cells.fold(0, (a, b) => a + b);
   int get markedCents => marks.keys.where((k) => k < cells.length).fold(0, (a, k) => a + cells[k]);
   bool get complete => cells.isNotEmpty && marks.keys.where((k) => k < cells.length).length >= cells.length;
@@ -354,7 +378,41 @@ class SavingsCard {
             ((c as Map)['casa'] as num).toInt(): CardMark((c['movimento_id'] as num).toInt(), (c['pessoa_id'] as num).toInt(), '${c['marcado_em'] ?? ''}'),
         },
         j['criado_em'] as String? ?? '',
+        kind: j['tipo'] as String? ?? 'cartela',
       );
+}
+
+/// Desejo da lista do casal. Quem anota já curte; com as duas curtidas pode virar meta.
+class Wish {
+  final int id, createdBy;
+  final String title, createdAt;
+  final int? priceCents, goalId;
+  final String? link;
+  final List<int> likes; // quem curtiu
+  const Wish(this.id, this.title, this.priceCents, this.link, this.goalId, this.createdBy, this.likes, [this.createdAt = '']);
+
+  bool likedBy(int personId) => likes.contains(personId);
+
+  factory Wish.fromJson(Map<String, dynamic> j) => Wish(
+        j['id'] as int,
+        j['titulo'] as String,
+        (j['preco_centavos'] as num?)?.toInt(),
+        j['link'] as String?,
+        (j['meta_id'] as num?)?.toInt(),
+        (j['criado_por'] as num).toInt(),
+        [for (final p in (j['curtidas'] as List? ?? const [])) (p as num).toInt()],
+        j['criado_em'] as String? ?? '',
+      );
+}
+
+/// Carinho (emoji) que uma pessoa mandou num aporte da outra.
+class Reaction {
+  final int movementId, personId;
+  final String emoji, at;
+  const Reaction(this.movementId, this.personId, this.emoji, [this.at = '']);
+
+  factory Reaction.fromJson(Map<String, dynamic> j) =>
+      Reaction((j['movimento_id'] as num).toInt(), (j['pessoa_id'] as num).toInt(), j['emoji'] as String, j['criado_em'] as String? ?? '');
 }
 
 class SelicDay {
@@ -389,6 +447,12 @@ class AppData {
   final List<Programado> programados;
   /// Cartelas da viagem (a mais nova é a que aparece).
   final List<SavingsCard> cards;
+  /// Lista de desejos do casal.
+  final List<Wish> wishes;
+  /// Carinhos nos aportes.
+  final List<Reaction> reactions;
+  /// Metas secretas da outra pessoa: só o id e de quem é (nome, valor e prazo ficam no servidor).
+  final List<(int, int)> secretGoals;
   const AppData(this.me, this.people, this.movements, this.goals, this.selic, this.config, this.today,
       [this.rates = const {},
       this.purchases = const [],
@@ -401,7 +465,10 @@ class AppData {
       this.challenges = const [],
       this.ratesAt,
       this.programados = const [],
-      this.cards = const []]);
+      this.cards = const [],
+      this.wishes = const [],
+      this.reactions = const [],
+      this.secretGoals = const []]);
 
   /// A outra pessoa do casal (null enquanto ela ainda não entrou no app).
   Person? get partner => people.where((p) => p.id != me.id).firstOrNull;
@@ -430,5 +497,11 @@ class AppData {
         j['cotacoes_em'] == null ? null : DateTime.fromMillisecondsSinceEpoch((j['cotacoes_em'] as num).toInt()),
         [for (final c in (j['programados'] as List? ?? const [])) Programado.fromJson(c as Map<String, dynamic>)],
         [for (final c in (j['cartelas'] as List? ?? const [])) SavingsCard.fromJson(c as Map<String, dynamic>)],
+        [for (final c in (j['desejos'] as List? ?? const [])) Wish.fromJson(c as Map<String, dynamic>)],
+        [for (final c in (j['reacoes'] as List? ?? const [])) Reaction.fromJson(c as Map<String, dynamic>)],
+        [
+          for (final c in (j['metas_secretas'] as List? ?? const []))
+            if (int.tryParse('${(c as Map)['dono']}') case final owner?) ((c['id'] as num).toInt(), owner),
+        ],
       );
 }
