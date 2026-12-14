@@ -268,6 +268,8 @@ class Api {
       _send('POST', '/desejos', {'titulo': title, 'preco_centavos': priceCents, 'link': link});
   Future<void> editWish(int id, {required String title, int? priceCents, String? link}) =>
       _send('PUT', '/desejos/$id', {'titulo': title, 'preco_centavos': priceCents, 'link': link});
+  /// Preço conferido (o mesmo ou um novo): o desejo volta a ter preço de hoje.
+  Future<void> checkWishPrice(int id, int cents) => _send('PUT', '/desejos/$id', {'preco_centavos': cents, 'preco_conferido': true});
   Future<void> linkWish(int id, int? goalId) => _send('PUT', '/desejos/$id', {'meta_id': goalId});
   Future<void> deleteWish(int id) => _send('DELETE', '/desejos/$id');
   Future<void> likeWish(int id, bool like) => _send(like ? 'POST' : 'DELETE', '/desejos/$id/curtir');

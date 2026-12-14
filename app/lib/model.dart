@@ -126,9 +126,11 @@ class Goal {
   final bool secret;
   /// Data do casal que gerou a meta: 'aniv:ID:ANO' ou 'namoro:ANO' (ex.: 'aniv:2:2027').
   final String? occasion;
+  /// Dia (AAAA-MM-DD) em que a surpresa foi revelada (na mão ou no dia da ocasião), para a comemoração dos dois.
+  final String? revealedAt;
   const Goal(this.id, this.owner, this.name, this.icon, this.targetCents, this.deadline, this.inflationAdjusted, this.createdAt,
       [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy, this.inflationSince, this.pause, this.secret = false,
-      this.occasion]);
+      this.occasion, this.revealedAt]);
 
   /// Pausada no mês [month] (AAAA-MM).
   bool pausedIn(String month) => pause?.covers(month) ?? false;
@@ -159,6 +161,7 @@ class Goal {
         GoalPause.parse(j['pausa']),
         j['secreta'] == true,
         j['ocasiao'] as String?,
+        j['revelada_em'] as String?,
       );
 }
 
@@ -389,7 +392,12 @@ class Wish {
   final int? priceCents, goalId;
   final String? link;
   final List<int> likes; // quem curtiu
-  const Wish(this.id, this.title, this.priceCents, this.link, this.goalId, this.createdBy, this.likes, [this.createdAt = '']);
+  /// Dia (AAAA-MM-DD) em que o preço foi anotado ou conferido (null: desejo antigo, vale o dia em que foi anotado).
+  final String? pricedAt;
+  const Wish(this.id, this.title, this.priceCents, this.link, this.goalId, this.createdBy, this.likes, [this.createdAt = '', this.pricedAt]);
+
+  /// Dia do preço: o conferido por último ou, sem ele, o dia em que o desejo foi anotado.
+  String? get priceDate => priceCents == null ? null : pricedAt ?? (createdAt.length >= 10 ? createdAt.substring(0, 10) : null);
 
   bool likedBy(int personId) => likes.contains(personId);
 
@@ -402,6 +410,7 @@ class Wish {
         (j['criado_por'] as num).toInt(),
         [for (final p in (j['curtidas'] as List? ?? const [])) (p as num).toInt()],
         j['criado_em'] as String? ?? '',
+        j['preco_em'] as String?,
       );
 }
 

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../budget.dart';
+import '../couple_dates.dart' show revealDay;
 import '../calc.dart';
 import '../currency.dart';
 import '../deadline.dart';
@@ -274,7 +275,7 @@ class GoalCard extends StatelessWidget {
     };
     final gold = Palette.gold(context);
     final part = splitLabel(s, g);
-    final owner = [g.isCouple ? 'Casal' : cap(d.person(g.personId ?? d.me.id).name), if (g.secret) 'secreta 🤫', ?part].join(' · ');
+    final owner = [g.isCouple ? 'Casal' : cap(d.person(g.personId ?? d.me.id).name), if (g.secret) switch (revealDay(d, g)) { null => 'secreta 🤫', final day => 'secreta 🤫 até ${dateBr(day).substring(0, 5)}' }, ?part].join(' · ');
     final split = g.isCouple && d.people.length > 1;
     final view = s.viewOf(g);
     final ownView = view == g.currency || (g.currency != 'BRL' && s.rate(g.currency) == null);
@@ -533,6 +534,7 @@ class GoalsPage extends StatelessWidget {
               title: 'Nenhuma meta ainda',
               child: const Text('Crie a primeira meta do casal, por exemplo uma viagem.'),
             ),
+          RevealCard(s), // surpresa revelada nos últimos dias (ideia 138)
           CopomCard(s), // só na semana da reunião do Copom
           CoupleDatesCard(s), // perto do aniversário da outra pessoa ou do de namoro
           if (visible.length > 1) FundSplitCard(s),
@@ -1137,7 +1139,7 @@ class _GoalEditorState extends State<_GoalEditor> {
                   value: _secret,
                   onChanged: (v) => setState(() => _secret = v),
                   title: const Text('Meta secreta 🤫'),
-                  subtitle: Text('${cap(widget.s.data!.partner!.name)} só vê que existe uma surpresa, sem nome nem valor, até você revelar.'),
+                  subtitle: Text('${cap(widget.s.data!.partner!.name)} só vê que existe uma surpresa, sem nome nem valor, até você revelar. Ela fica com o que sobra do seu dinheiro depois das outras metas.'),
                 ),
               if (widget.g != null) ...[
                 const SizedBox(height: 16),

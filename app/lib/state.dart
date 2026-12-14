@@ -228,6 +228,7 @@ class AppState extends ChangeNotifier {
             pausedFrom: g.pause?.since,
             pausedUntil: g.pause?.until,
             pausedCap: (g.pause?.cents ?? 0) / 100,
+            secret: g.secret,
           ),
     ];
   }
@@ -247,10 +248,11 @@ class AppState extends ChangeNotifier {
   double goalFund(Goal g, {String? at}) => splitAt(at).of(g.id);
 
   /// Em quantos meses cada meta chega, com cada pessoa aportando [monthly] por mês (id → valor) e o [extra] de agora.
-  Map<int, int?> forecastGoals(Map<int, double> monthly, {Map<int, double> extra = const {}, int maxMonths = 600}) {
+  /// [rate]: rendimento mensal (padrão: o das projeções).
+  Map<int, int?> forecastGoals(Map<int, double> monthly, {Map<int, double> extra = const {}, int maxMonths = 600, double? rate}) {
     final d = data;
     if (d == null) return const {};
-    return forecastSplit(splitGoals(d.today), fundPools(d.today), monthly, monthlyRate, splitConfig,
+    return forecastSplit(splitGoals(d.today), fundPools(d.today), monthly, rate ?? monthlyRate, splitConfig,
         extra: extra, maxMonths: maxMonths, start: d.today.substring(0, 7));
   }
 
@@ -288,6 +290,21 @@ class AppState extends ChangeNotifier {
 
   /// Em quantos meses cada meta chega no ritmo dos últimos 3 meses (null: não chega em 50 anos).
   Map<int, int?> get paceForecast => _paceForecast ??= forecastGoals(recentMonthly);
+
+  Map<int, int?>? _otherOf, _otherForecast;
+
+  /// O mesmo que [paceForecast], com a outra Selic: a de hoje se as projeções usam o Focus, e vice-versa (ideia 139).
+  /// null: o celular ainda não tem o Focus.
+  Map<int, int?>? get otherRateForecast {
+    final focus = focusMonthlyRate;
+    if (focus == null) return null;
+    final base = paceForecast;
+    if (!identical(_otherOf, base)) {
+      _otherOf = base;
+      _otherForecast = forecastGoals(recentMonthly, rate: useFocus ? todayMonthlyRate : focus);
+    }
+    return _otherForecast;
+  }
 
   /// Quanto o fundo do casal (ou o dinheiro da dona da meta, se ela for de uma pessoa) precisa ter para a parte da meta
   /// ficar completa, mantendo a divisão escolhida. null se a meta não recebe nada do fundo (0% na divisão por porcentagem).

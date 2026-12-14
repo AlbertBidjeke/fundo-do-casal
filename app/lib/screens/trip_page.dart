@@ -1019,6 +1019,8 @@ class _PurchaseEditorState extends State<_PurchaseEditor> {
               const SizedBox(height: 8),
               Wrap(spacing: 8, children: [
                 for (var i = 0; i < d.people.length; i++)
+                  // surpresa: quem paga é quem a prepara
+                  if (!widget.g.secret || d.people[i].id == d.me.id)
                   ChoiceChip(
                     avatar: CircleAvatar(backgroundColor: Palette.person(context, i), child: Text(d.people[i].name.characters.first.toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 11))),
                     label: Text(cap(d.people[i].name)),

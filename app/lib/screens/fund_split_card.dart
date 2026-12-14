@@ -16,7 +16,8 @@ const _dark = [Color(0xFF338CED), Color(0xFFE76624), Color(0xFF00A888), Color(0x
 
 /// A cor segue a meta (pela ordem em que as metas foram criadas), não a posição dela na divisão.
 Color goalColor(BuildContext context, AppData d, int goalId) {
-  final ids = d.goals.map((g) => g.id).toList()..sort();
+  // as secretas da outra pessoa contam, para a cor de cada meta ser a mesma nos dois celulares
+  final ids = [...d.goals.map((g) => g.id), for (final (id, _) in d.secretGoals) id]..sort();
   final i = ids.indexOf(goalId);
   if (i < 0 || i >= _light.length) return Palette.muted(context);
   return (isDark(context) ? _dark : _light)[i];
@@ -27,8 +28,10 @@ String? splitLabel(AppState s, Goal g) {
   final d = s.data!;
   if (d.goals.length < 2) return null;
   final cfg = s.splitConfig;
+  if (g.secret) return 'fica com a sobra';
   if (cfg.mode == SplitMode.porcentagem) return '${(cfg.pct[g.id] ?? 0).round()}% do fundo';
-  final i = orderedGoals(s.splitGoals(d.today), cfg.order).indexWhere((x) => x.id == g.id);
+  // a posição conta só as metas do combinado (as secretas ficam com a sobra, depois de todas)
+  final i = orderedGoals([...s.splitGoals(d.today).where((x) => !x.secret)], cfg.order).indexWhere((x) => x.id == g.id);
   return i < 0 ? null : '${i + 1}ª na ordem do fundo';
 }
 
@@ -36,8 +39,12 @@ String? splitLabel(AppState s, Goal g) {
 List<Goal> _inSplitOrder(AppState s, SplitConfig cfg) {
   final d = s.data!;
   final byId = {for (final g in d.goals) g.id: g};
-  if (cfg.mode == SplitMode.ordem) return [for (final x in orderedGoals(s.splitGoals(d.today), cfg.order)) ?byId[x.id]];
-  return [...d.goals]..sort((a, b) => (cfg.pct[b.id] ?? 0).compareTo(cfg.pct[a.id] ?? 0));
+  // as secretas ficam com a sobra, depois de todas
+  final secret = [for (final g in d.goals) if (g.secret) g]..sort((a, b) => (a.deadline ?? '9999-12').compareTo(b.deadline ?? '9999-12'));
+  if (cfg.mode == SplitMode.ordem) {
+    return [for (final x in orderedGoals(s.splitGoals(d.today), cfg.order)) if (byId[x.id]?.secret == false) byId[x.id]!, ...secret];
+  }
+  return [...d.goals.where((g) => !g.secret)]..sort((a, b) => (cfg.pct[b.id] ?? 0).compareTo(cfg.pct[a.id] ?? 0))..addAll(secret);
 }
 
 /// Cartão "Divisão do fundo" na aba Metas: barra com a parte de cada meta e o que está livre.
@@ -178,12 +185,13 @@ class _SplitEditor extends StatefulWidget {
 
 class _SplitEditorState extends State<_SplitEditor> {
   late SplitMode _mode = widget.s.splitConfig.mode;
-  late final List<int> _order = [for (final g in _inSplitOrder(widget.s, widget.s.splitConfig.copyWithMode(SplitMode.ordem))) g.id];
+  // a meta secreta não entra no combinado: fica com a sobra (e a outra pessoa nem a vê)
+  late final List<int> _order = [for (final g in _inSplitOrder(widget.s, widget.s.splitConfig.copyWithMode(SplitMode.ordem))) if (!g.secret) g.id];
   late final Map<int, double> _pct = _initialPct();
   bool _saving = false;
 
   Map<int, double> _initialPct() {
-    final cfg = widget.s.splitConfig, goals = widget.s.data!.goals;
+    final cfg = widget.s.splitConfig, goals = widget.s.data!.goals.where((g) => !g.secret).toList();
     if (cfg.pct.isNotEmpty) return {for (final g in goals) g.id: cfg.pct[g.id] ?? 0};
     // primeira vez: parte igual para cada meta, em passos de 5%
     final each = goals.isEmpty ? 0.0 : (100 / goals.length / 5).floor() * 5.0;
@@ -274,7 +282,7 @@ class _SplitEditorState extends State<_SplitEditor> {
                         ]),
                       ),
                 ] else ...[
-                  for (final g in d.goals)
+                  for (final g in d.goals.where((g) => !g.secret))
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

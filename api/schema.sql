@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS metas (
   criado_por INTEGER,                       -- quem criou a meta
   criado_em TEXT NOT NULL DEFAULT (datetime('now')),
   secreta INTEGER NOT NULL DEFAULT 0,       -- meta pessoal surpresa: a outra pessoa só sabe que existe (sem nome nem valor)
-  ocasiao TEXT                              -- data do casal que gerou a meta: 'aniv:<pessoa>:<ano>' ou 'namoro:<ano>'
+  ocasiao TEXT,                             -- data do casal que gerou a meta: 'aniv:<pessoa>:<ano>' ou 'namoro:<ano>'
+  revelada_em TEXT                          -- AAAA-MM-DD em que a surpresa foi revelada (na mão ou no dia da ocasião)
 );
 
 -- Checklist da viagem: tarefas com prazo opcional (o celular avisa 3 dias antes).
@@ -185,7 +186,8 @@ CREATE TABLE IF NOT EXISTS desejos (
   link TEXT,                                -- opcional (https)
   meta_id INTEGER,                          -- a meta em que virou (opcional)
   criado_por INTEGER NOT NULL,
-  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  preco_em TEXT                             -- AAAA-MM-DD em que o preço foi anotado ou conferido
 );
 CREATE TABLE IF NOT EXISTS desejo_curtidas (
   desejo_id INTEGER NOT NULL,

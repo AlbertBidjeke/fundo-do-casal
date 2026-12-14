@@ -1,5 +1,5 @@
-// Cartões da aba Metas para os dois: surpresa a caminho (meta secreta, ideia 135), datas do casal (ideia 137) e a
-// lista de desejos (ideia 129).
+// Cartões da aba Metas para os dois: surpresa a caminho (meta secreta, ideia 135) e revelada (ideia 138), datas do
+// casal (ideia 137) e a lista de desejos (ideia 129), com o preço conferido de tempos em tempos (ideia 140).
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,6 +52,83 @@ class SurpriseCard extends StatelessWidget {
   }
 }
 
+/// Quantos dias a comemoração da surpresa revelada fica na tela.
+const revealDays = 7;
+
+/// Surpresas reveladas nos últimos [revealDays] dias que esta pessoa ainda não fechou ([seen]: ids já vistos).
+List<Goal> freshReveals(AppData d, Set<String> seen) => [
+  for (final g in d.goals)
+    if (!g.secret && !g.isCouple && g.revealedAt != null && !seen.contains('${g.id}'))
+      if (daysBetween(g.revealedAt!, d.today) case final n when n >= 0 && n <= revealDays) g,
+];
+
+/// Comemoração da surpresa revelada (ideia 138): na mão ou sozinha no dia do aniversário, os dois veem.
+class RevealCard extends StatefulWidget {
+  final AppState s;
+  const RevealCard(this.s, {super.key});
+  @override
+  State<RevealCard> createState() => _RevealCardState();
+}
+
+class _RevealCardState extends State<RevealCard> {
+  static const _key = 'revelacoes_vistas';
+  Set<String>? _seen;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) => mounted ? setState(() => _seen = (p.getStringList(_key) ?? const []).toSet()) : null);
+  }
+
+  Future<void> _close(Goal g) async {
+    final next = {...?_seen, '${g.id}'};
+    await (await SharedPreferences.getInstance()).setStringList(_key, next.toList());
+    if (mounted) setState(() => _seen = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final seen = _seen;
+    if (seen == null) return const SizedBox.shrink();
+    final s = widget.s, d = s.data!;
+    final list = freshReveals(d, seen);
+    if (list.isEmpty) return const SizedBox.shrink();
+    final t = Theme.of(context).textTheme;
+    final muted = Palette.muted(context);
+    return SectionCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final (i, g) in list.indexed) ...[
+          if (i > 0) const Divider(height: 24),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('🎉', style: TextStyle(fontSize: 30)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(
+                  g.personId == d.me.id ? 'Surpresa revelada!' : '${cap(d.person(g.personId!).name)} revelou uma surpresa!',
+                  style: t.titleMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  g.personId == d.me.id
+                      ? '${d.partner == null ? 'A outra pessoa' : cap(d.partner!.name)} já pode ver "${g.name}".'
+                      : 'O segredo era "${g.name}"${discreet.value ? '' : ', com ${money(s.goalCurrent(g))} guardados'}.',
+                  style: t.bodyMedium,
+                ),
+                Text(dateBr(g.revealedAt!), style: t.bodySmall?.copyWith(color: muted)),
+              ]),
+            ),
+          ]),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(onPressed: () => _close(g), child: Text(g.personId == d.me.id ? 'Ok' : 'Que lindo 💜')),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
 /// Perto do aniversário da outra pessoa ou do de namoro: sugere a meta (de presente, secreta; ou do casal).
 class CoupleDatesCard extends StatefulWidget {
   final AppState s;
@@ -84,7 +161,9 @@ class _CoupleDatesCardState extends State<CoupleDatesCard> {
       title: c.birthday ? 'Meta secreta de presente' : 'Meta para comemorar',
       name: c.birthday ? 'Presente para ${cap(d.person(c.personId!).name)}' : c.label,
       deadline: occasionDeadline(c, d.today),
-      note: c.birthday ? '${cap(d.person(c.personId!).name)} só vê que existe uma surpresa, sem nome nem valor.' : 'Meta do casal: os dois veem e guardam juntos.',
+      note: c.birthday
+          ? '${cap(d.person(c.personId!).name)} só vê que existe uma surpresa, sem nome nem valor. No dia do aniversário, ela se revela sozinha.'
+          : 'Meta do casal: os dois veem e guardam juntos.',
     );
     if (r == null) return;
     final err = await s.run((api) => api.saveGoal(
@@ -117,7 +196,7 @@ class _CoupleDatesCardState extends State<CoupleDatesCard> {
           ),
           const SizedBox(height: 4),
           Text(
-            c.birthday ? 'Que tal uma meta secreta para o presente? Fica só no seu celular até você revelar.' : 'Que tal uma meta do casal para comemorar?',
+            c.birthday ? 'Que tal uma meta secreta para o presente? Só você vê o que é, e ela se revela sozinha no dia.' : 'Que tal uma meta do casal para comemorar?',
             style: t.bodySmall?.copyWith(color: Palette.muted(context)),
           ),
           const SizedBox(height: 8),
@@ -218,6 +297,25 @@ class _QuickGoalDialogState extends State<_QuickGoalDialog> {
   }
 }
 
+/// Depois de quantos dias o preço anotado num desejo pede para ser conferido (ideia 140).
+const stalePriceDays = 60;
+
+/// Há quantos dias o preço do desejo foi anotado ou conferido, se já passou de [stalePriceDays]; senão null.
+int? stalePriceAge(Wish w, String today) {
+  final day = w.priceDate;
+  if (day == null) return null;
+  final n = daysBetween(day, today);
+  return n > stalePriceDays ? n : null;
+}
+
+/// "2 meses", "1 ano"...
+String ageText(int days) {
+  final months = days ~/ 30;
+  if (months < 12) return months <= 1 ? '1 mês' : '$months meses';
+  final years = months ~/ 12;
+  return years == 1 ? '1 ano' : '$years anos';
+}
+
 /// Lista de desejos do casal: cada um anota o que sonha; com as duas curtidas, vira meta com um toque.
 class WishesCard extends StatelessWidget {
   final AppState s;
@@ -250,6 +348,46 @@ class WishesCard extends StatelessWidget {
       if (id != null) await api.linkWish(w.id, id);
     });
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? 'Virou meta! 🎉')));
+  }
+
+  /// Confere o preço de um desejo; se ele já virou meta e o preço mudou, oferece levar o valor novo para a meta.
+  Future<void> _checkPrice(BuildContext context, Wish w, Goal? goal) async {
+    final cents = await showDialog<int>(context: context, builder: (_) => _PriceCheckDialog(w, onOpen: w.link == null ? null : () => _open(context, w.link!)));
+    if (cents == null) return;
+    final err = await s.run((api) => api.checkWishPrice(w.id, cents));
+    if (!context.mounted) return;
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      return;
+    }
+    if (goal == null || goal.currency != 'BRL' || goal.targetCents == cents || cents == w.priceCents) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Preço conferido.')));
+      return;
+    }
+    final update = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Atualizar a meta?'),
+        content: Text('"${goal.name}" está com ${money(goal.targetCents / 100)}. Passar para ${money(cents / 100)}, o preço de hoje?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Deixar como está')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Atualizar')),
+        ],
+      ),
+    );
+    if (update != true) return;
+    final err2 = await s.run((api) => api.saveGoal(
+          id: goal.id,
+          name: goal.name,
+          icon: goal.icon,
+          targetCents: cents,
+          deadline: goal.deadline,
+          couple: goal.isCouple,
+          currency: goal.currency,
+          budget: goal.budget?.toJson(),
+          tripDate: goal.tripDate,
+        ));
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err2 ?? 'Meta atualizada.')));
   }
 
   Future<void> _open(BuildContext context, String link) async {
@@ -287,6 +425,7 @@ class WishesCard extends StatelessWidget {
     final liked = w.likedBy(d.me.id);
     final both = d.people.length > 1 && d.people.every((p) => w.likedBy(p.id));
     final sub = [if (w.priceCents != null) money(w.priceCents! / 100), 'de ${w.createdBy == d.me.id ? 'você' : cap(d.person(w.createdBy).name)}'].join(' · ');
+    final stale = stalePriceAge(w, d.today);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -320,6 +459,13 @@ class WishesCard extends StatelessWidget {
             ],
           ),
         ]),
+        if (stale != null)
+          Row(children: [
+            Icon(Icons.schedule, size: 16, color: Palette.warn(context)),
+            const SizedBox(width: 6),
+            Expanded(child: Text('Preço de ${ageText(stale)} atrás', style: t.bodySmall?.copyWith(color: muted))),
+            TextButton(onPressed: () => _checkPrice(context, w, goal), child: const Text('Conferir preço')),
+          ]),
         if (goal != null)
           Text('✓ Virou a meta "${goal.name}"', style: t.bodySmall?.copyWith(color: Palette.gain(context), fontWeight: FontWeight.w600))
         else if (both)
@@ -327,6 +473,58 @@ class WishesCard extends StatelessWidget {
         else if (d.partner != null)
           Text(liked ? 'Esperando ${cap(d.partner!.name)} curtir' : 'Curta se você também quer', style: t.bodySmall?.copyWith(color: muted)),
       ]),
+    );
+  }
+}
+
+/// Confere o preço: abre o link, e "continua igual" ou o preço novo.
+class _PriceCheckDialog extends StatefulWidget {
+  final Wish w;
+  final VoidCallback? onOpen;
+  const _PriceCheckDialog(this.w, {this.onOpen});
+  @override
+  State<_PriceCheckDialog> createState() => _PriceCheckDialogState();
+}
+
+class _PriceCheckDialogState extends State<_PriceCheckDialog> {
+  late final _price = TextEditingController(text: '${(widget.w.priceCents! / 100).round()}');
+  String? _error;
+
+  @override
+  void dispose() {
+    _price.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.w;
+    return AlertDialog(
+      title: const Text('Conferir preço'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('"${w.title}" estava ${money(w.priceCents! / 100)} em ${dateBr(w.priceDate!)}.'),
+        if (widget.onOpen != null)
+          Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.onOpen, icon: const Icon(Icons.open_in_new, size: 18), label: const Text('Abrir link'))),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _price,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(labelText: 'Preço de hoje', prefixText: 'R\$ '),
+        ),
+        if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+      ]),
+      // sem "Cancelar": tocar fora fecha; assim os dois botões cabem numa linha no celular
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, w.priceCents), child: const Text('Continua igual')),
+        FilledButton(
+          onPressed: () {
+            final c = parseCents(_price.text);
+            if (c == null || c < 100) return setState(() => _error = 'Preço a partir de R\$ 1.');
+            Navigator.pop(context, c);
+          },
+          child: const Text('Salvar'),
+        ),
+      ],
     );
   }
 }

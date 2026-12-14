@@ -10,20 +10,30 @@ import '../widgets.dart';
 import 'rate_choice.dart';
 
 /// Uma meta na linha do tempo: em quantos meses chega (0 = já chegou; null = mais de 50 anos).
+/// [other]: em quantos meses chega com a outra Selic (a de hoje ou a do Focus), quando o celular tem o Focus.
 class TimelineStop {
   final Goal goal;
   final int? months;
   final bool done;
-  const TimelineStop(this.goal, this.months, this.done);
+  final bool hasOther;
+  final int? other;
+  const TimelineStop(this.goal, this.months, this.done, {this.hasOther = false, this.other});
+
+  /// Com a outra Selic, a meta chega em outro mês.
+  bool get otherDiffers => hasOther && !done && other != months;
 }
 
 /// As metas na ordem em que chegam, no ritmo dos últimos 3 meses e com a divisão do fundo de vocês.
 List<TimelineStop> timelineStops(AppState s) {
   final d = s.data!;
   final f = s.paceForecast;
+  final o = s.otherRateForecast;
   final stops = [
     for (final g in d.goals)
-      if (s.goalCurrent(g) >= s.goalTargetBrl(g) - 0.005) TimelineStop(g, 0, true) else TimelineStop(g, f[g.id], false),
+      if (s.goalCurrent(g) >= s.goalTargetBrl(g) - 0.005)
+        TimelineStop(g, 0, true)
+      else
+        TimelineStop(g, f[g.id], false, hasOther: o != null, other: o?[g.id]),
   ];
   stops.sort((a, b) {
     if (a.done != b.done) return a.done ? -1 : 1;
@@ -57,9 +67,32 @@ class GoalTimelineCard extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         RateChoice(s),
+        if (stops.any((x) => x.hasOther && !x.done)) _RateGap(s, stops),
         const SizedBox(height: 4),
-        for (var i = 0; i < stops.length; i++) _StopRow(stops[i], d.today.substring(0, 7), last: i == stops.length - 1),
+        for (var i = 0; i < stops.length; i++)
+          _StopRow(stops[i], d.today.substring(0, 7), last: i == stops.length - 1, otherLabel: s.useFocus ? 'Com a Selic de hoje' : 'Se a Selic seguir o Focus'),
       ]),
+    );
+  }
+}
+
+/// Quanto as metas dependem dos juros: quantas mudam de mês com a outra Selic (ideia 139).
+class _RateGap extends StatelessWidget {
+  final AppState s;
+  final List<TimelineStop> stops;
+  const _RateGap(this.s, this.stops);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final n = stops.where((x) => x.otherDiffers).length;
+    final text = n == 0
+        ? 'Com a Selic de hoje ou com a do Focus, as metas chegam no mesmo mês.'
+        : '${n == 1 ? '1 meta muda' : '$n metas mudam'} de mês ${s.useFocus ? 'com a Selic de hoje' : 'se a Selic seguir o Focus'}: '
+            'veja embaixo de cada uma.';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(text, style: t.bodySmall?.copyWith(color: Palette.muted(context))),
     );
   }
 }
@@ -68,7 +101,8 @@ class _StopRow extends StatelessWidget {
   final TimelineStop stop;
   final String month; // AAAA-MM de hoje
   final bool last;
-  const _StopRow(this.stop, this.month, {required this.last});
+  final String otherLabel;
+  const _StopRow(this.stop, this.month, {required this.last, required this.otherLabel});
 
   @override
   Widget build(BuildContext context) {
@@ -124,11 +158,21 @@ class _StopRow extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(g.name, style: t.titleSmall),
               Text(note, style: t.bodySmall?.copyWith(color: muted)),
+              if (stop.otherDiffers) Text(_otherText(), style: t.bodySmall?.copyWith(color: muted, fontStyle: FontStyle.italic)),
             ]),
           ),
         ),
       ]),
     );
+  }
+
+  /// "Se a Selic seguir o Focus: jun/2027 (1 mês depois)".
+  String _otherText() {
+    final o = stop.other, n = stop.months;
+    if (o == null) return '$otherLabel: mais de 50 anos';
+    final when = deadlineBr(addMonths(month, o));
+    if (n == null) return '$otherLabel: $when';
+    return '$otherLabel: $when (${_months((o - n).abs())} ${o > n ? 'depois' : 'antes'})';
   }
 
   static String _months(int n) => n == 1 ? '1 mês' : '$n meses';

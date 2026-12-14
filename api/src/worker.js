@@ -233,6 +233,8 @@ const pessoaPublica = (p) => ({
 /* ------------------------------------------------------------------ dados */
 
 async function dados(env, ctx, eu) {
+  // surpresa de aniversário que chegou ao dia: deixa de ser secreta antes de montar a resposta
+  await revelarSurpresas(env).catch((e) => console.error('revelar', e));
   const ultima = await env.DB.prepare('SELECT MAX(data) AS d FROM selic').first();
   // A Selic nunca derruba a tela: se as fontes falharem, o app abre com a última taxa guardada.
   const selicFalhou = (e) => console.error('selic', e);
@@ -336,6 +338,28 @@ async function atualizarMe(req, env, eu) {
 }
 
 /** "MM-DD" de um dia que existe (29/02 vale). */
+/** Dia (AAAA-MM-DD) do aniversário [mmdd] no ano [ano]; 29/02 fora do ano bissexto cai em 01/03, como no app. */
+function diaNoAno(ano, mmdd) {
+  const bissexto = ano % 4 === 0 && (ano % 100 !== 0 || ano % 400 === 0);
+  return `${ano}-${mmdd === '02-29' && !bissexto ? '03-01' : mmdd}`;
+}
+
+// Ideia 138: a meta secreta de aniversário se revela sozinha no dia (meia-noite de Brasília), e os dois veem a
+// comemoração. Quem preparou não precisa lembrar de destravar.
+async function revelarSurpresas(env) {
+  const hoje = hojeBR();
+  const metas = (await env.DB.prepare("SELECT id, ocasiao FROM metas WHERE secreta = 1 AND ocasiao LIKE 'aniv:%'").all()).results;
+  if (!metas.length) return;
+  const aniversarios = new Map((await env.DB.prepare('SELECT id, aniversario FROM pessoas').all()).results.map((p) => [p.id, p.aniversario]));
+  const chegaram = metas.filter((g) => {
+    const [, pessoa, ano] = g.ocasiao.split(':');
+    const mmdd = aniversarios.get(Number(pessoa));
+    return mmdd && diaNoAno(Number(ano), mmdd) <= hoje;
+  });
+  if (!chegaram.length) return;
+  await env.DB.batch(chegaram.map((g) => env.DB.prepare('UPDATE metas SET secreta = 0, revelada_em = ? WHERE id = ? AND secreta = 1').bind(hoje, g.id)));
+}
+
 function diaMes(v) {
   const s = String(v || '');
   if (!/^\d{2}-\d{2}$/.test(s)) throw new Erro(400, 'Data inválida (use MM-DD)');
@@ -380,14 +404,21 @@ async function salvarDesejo(req, env, eu, id) {
   if (link && (link.length > 300 || !/^https?:\/\/[^\s]+$/i.test(link))) throw new Erro(400, 'Link inválido (comece com https://)');
   let metaId = atual?.meta_id ?? null;
   if (b.meta_id !== undefined) {
-    metaId = b.meta_id == null ? null : (await metaPermitida(env, eu, inteiro(b.meta_id, 1, Number.MAX_SAFE_INTEGER, 'meta'))).id;
+    const meta = b.meta_id == null ? null : await metaPermitida(env, eu, inteiro(b.meta_id, 1, Number.MAX_SAFE_INTEGER, 'meta'));
+    // a lista é dos dois: um desejo ligado a uma surpresa contaria a surpresa (e o outro celular o veria solto)
+    if (meta?.secreta) throw new Erro(400, 'A lista de desejos é dos dois: ligue o desejo a uma meta que os dois veem');
+    metaId = meta?.id ?? null;
   }
+  // dia do preço: muda quando o preço muda ou quando alguém confere que continua o mesmo (ideia 140)
+  const precoNovo = b.preco_centavos !== undefined && (!atual || preco !== atual.preco_centavos || b.preco_conferido === true);
+  const precoEm = preco == null ? null : precoNovo ? hojeBR() : atual?.preco_em ?? null;
   if (id) {
-    await env.DB.prepare('UPDATE desejos SET titulo = ?, preco_centavos = ?, link = ?, meta_id = ? WHERE id = ?').bind(titulo, preco, link, metaId, id).run();
+    await env.DB.prepare('UPDATE desejos SET titulo = ?, preco_centavos = ?, link = ?, meta_id = ?, preco_em = ? WHERE id = ?')
+      .bind(titulo, preco, link, metaId, precoEm, id).run();
     return json({ id });
   }
-  const r = await env.DB.prepare('INSERT INTO desejos (titulo, preco_centavos, link, meta_id, criado_por) VALUES (?, ?, ?, ?, ?) RETURNING id')
-    .bind(titulo, preco, link, metaId, eu.id).first();
+  const r = await env.DB.prepare('INSERT INTO desejos (titulo, preco_centavos, link, meta_id, criado_por, preco_em) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
+    .bind(titulo, preco, link, metaId, eu.id, precoEm).first();
   // quem anota o desejo já curte
   await env.DB.prepare('INSERT OR IGNORE INTO desejo_curtidas (desejo_id, pessoa_id) VALUES (?, ?)').bind(r.id, eu.id).run();
   return json({ id: r.id }, 201);
@@ -534,14 +565,24 @@ async function salvarMeta(req, env, eu, id) {
   const mes = hojeBR().slice(0, 7);
   const desdeDoApp = typeof b.ipca_desde === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(b.ipca_desde) && b.ipca_desde <= mes ? b.ipca_desde : null;
   if (id) {
-    const atual = await env.DB.prepare('SELECT dono, alvo_centavos, corrigir_ipca, ipca_desde, secreta FROM metas WHERE id = ?').bind(id).first();
+    const atual = await env.DB.prepare('SELECT dono, alvo_centavos, corrigir_ipca, ipca_desde, secreta, revelada_em FROM metas WHERE id = ?').bind(id).first();
     if (!atual) throw new Erro(404, 'Meta não encontrada');
     if (atual.dono !== 'casal' && atual.dono !== String(eu.id)) throw new Erro(403, 'Meta de outra pessoa');
     const ipca = moeda === 'BRL' && (b.corrigir_ipca === undefined ? !!atual.corrigir_ipca : !!b.corrigir_ipca) ? 1 : 0;
     const desde = !ipca ? null : desdeDoApp ?? (atual.corrigir_ipca && atual.alvo_centavos === alvo && atual.ipca_desde ? atual.ipca_desde : mes);
     const secreta = dono !== 'casal' && (b.secreta === undefined ? !!atual.secreta : !!b.secreta) ? 1 : 0;
-    await env.DB.prepare('UPDATE metas SET nome = ?, icone = ?, alvo_centavos = ?, prazo = ?, corrigir_ipca = ?, ipca_desde = ?, dono = ?, moeda = ?, orcamento = ?, ida = ?, secreta = ? WHERE id = ?')
-      .bind(nome, icone, alvo, prazo, ipca, desde, dono, moeda, orcamento, ida, secreta, id).run();
+    // meta do casal não some do outro celular: o que os dois guardaram e compraram para ela continua dos dois
+    if (secreta && !atual.secreta && atual.dono === 'casal') throw new Erro(400, 'Uma meta do casal não pode virar secreta: crie uma meta só sua');
+    if (secreta && !atual.secreta) {
+      await env.DB.batch([
+        env.DB.prepare("UPDATE movimentos SET obs = 'Compra' WHERE origem = 'compra' AND id IN (SELECT j.value FROM compras c, json_each(COALESCE(c.movimentos, '[]')) j WHERE c.meta_id = ?)").bind(id),
+        env.DB.prepare('UPDATE desejos SET meta_id = NULL WHERE meta_id = ?').bind(id),
+      ]);
+    }
+    // revelou agora: guarda o dia, para os dois verem a comemoração; voltou a ser secreta: some a revelação
+    const revelada = secreta ? null : atual.secreta ? hojeBR() : atual.revelada_em ?? null;
+    await env.DB.prepare('UPDATE metas SET nome = ?, icone = ?, alvo_centavos = ?, prazo = ?, corrigir_ipca = ?, ipca_desde = ?, dono = ?, moeda = ?, orcamento = ?, ida = ?, secreta = ?, revelada_em = ? WHERE id = ?')
+      .bind(nome, icone, alvo, prazo, ipca, desde, dono, moeda, orcamento, ida, secreta, revelada, id).run();
     return json({ id });
   }
   const ipca = moeda === 'BRL' && b.corrigir_ipca ? 1 : 0;
@@ -656,7 +697,7 @@ const ITENS_COMPRA = ['passagens', 'hospedagem', 'seguro', 'passeios', 'moeda', 
 
 /** A meta precisa ser do casal ou de quem está mexendo. */
 async function metaPermitida(env, eu, metaId) {
-  const meta = await env.DB.prepare('SELECT id, dono FROM metas WHERE id = ?').bind(metaId).first();
+  const meta = await env.DB.prepare('SELECT id, dono, secreta FROM metas WHERE id = ?').bind(metaId).first();
   if (!meta) throw new Erro(404, 'Meta não encontrada');
   if (meta.dono !== 'casal' && meta.dono !== String(eu.id)) throw new Erro(403, 'Meta de outra pessoa');
   return meta;
@@ -665,7 +706,7 @@ async function metaPermitida(env, eu, metaId) {
 async function salvarCompra(req, env, eu, id) {
   const b = await corpo(req);
   const metaId = inteiro(b.meta_id, 1, Number.MAX_SAFE_INTEGER, 'meta');
-  await metaPermitida(env, eu, metaId);
+  const metaDaCompra = await metaPermitida(env, eu, metaId);
   const item = ITENS_COMPRA.includes(b.item) ? b.item : null;
   if (!item) throw new Erro(400, 'Item inválido');
   const descricao = texto(b.descricao, 1, 60, 'descrição');
@@ -694,6 +735,10 @@ async function salvarCompra(req, env, eu, id) {
     if (saques.some((s) => !pessoas.includes(s.pessoa))) throw new Erro(400, 'Saque de pessoa inválida');
     if (saques.reduce((a, s) => a + s.valor, 0) !== brl) throw new Erro(400, 'Os saques precisam somar o valor da compra');
   }
+  // surpresa: sai só do dinheiro de quem a prepara, e o extrato da outra pessoa não pode contar o que é
+  if (metaDaCompra.secreta && (saques.some((s) => String(s.pessoa) !== metaDaCompra.dono) || (pagoPor !== null && String(pagoPor) !== metaDaCompra.dono))) {
+    throw new Erro(400, 'A compra de uma meta secreta sai só do seu dinheiro');
+  }
 
   let anterior = null;
   if (id) {
@@ -715,7 +760,7 @@ async function salvarCompra(req, env, eu, id) {
     ).bind(...campos, eu.id));
   // cada saque entra na lista da compra logo depois de criado (last_insert_rowid = o saque recém-criado);
   // a compra nova é a de maior id, porque ninguém mais grava no meio da transação
-  const obs = ('Compra da viagem: ' + descricao).slice(0, 200);
+  const obs = metaDaCompra.secreta ? 'Compra' : ('Compra da viagem: ' + descricao).slice(0, 200);
   const anotar = "UPDATE compras SET movimentos = json_insert(COALESCE(movimentos, '[]'), '$[#]', last_insert_rowid()) WHERE id = ";
   for (const s of saques) {
     stmts.push(env.DB.prepare("INSERT INTO movimentos (pessoa_id, ativo, data, tipo, valor_centavos, origem, obs) VALUES (?, 'TESOURO_RESERVA', ?, 'saque', ?, 'compra', ?)")
