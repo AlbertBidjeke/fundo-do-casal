@@ -48,9 +48,9 @@ CREATE TABLE IF NOT EXISTS metas (
   plano_moeda TEXT,                         -- plano de compra de moeda (JSON), opcional
   criado_por INTEGER,                       -- quem criou a meta
   criado_em TEXT NOT NULL DEFAULT (datetime('now')),
-  secreta INTEGER NOT NULL DEFAULT 0,       -- meta pessoal surpresa: a outra pessoa só sabe que existe (sem nome nem valor)
+  secreta INTEGER NOT NULL DEFAULT 0,       -- sem uso: a meta secreta saiu do app (fica 0)
   ocasiao TEXT,                             -- data do casal que gerou a meta: 'aniv:<pessoa>:<ano>' ou 'namoro:<ano>'
-  revelada_em TEXT                          -- AAAA-MM-DD em que a surpresa foi revelada (na mão ou no dia da ocasião)
+  revelada_em TEXT                          -- sem uso: era o dia em que a meta secreta foi revelada
 );
 
 -- Checklist da viagem: tarefas com prazo opcional (o celular avisa 3 dias antes).
@@ -187,7 +187,9 @@ CREATE TABLE IF NOT EXISTS desejos (
   meta_id INTEGER,                          -- a meta em que virou (opcional)
   criado_por INTEGER NOT NULL,
   criado_em TEXT NOT NULL DEFAULT (datetime('now')),
-  preco_em TEXT                             -- AAAA-MM-DD em que o preço foi anotado ou conferido
+  preco_em TEXT,                            -- AAAA-MM-DD em que o preço foi anotado ou conferido
+  preco_anterior_centavos INTEGER,          -- o preço de antes da última mudança (ideia 141)
+  preco_anterior_em TEXT                    -- AAAA-MM-DD desse preço de antes
 );
 CREATE TABLE IF NOT EXISTS desejo_curtidas (
   desejo_id INTEGER NOT NULL,

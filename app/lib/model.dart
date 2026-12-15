@@ -122,15 +122,11 @@ class Goal {
   final String? inflationSince;
   /// Pausa (a última que foi marcada), ou null.
   final GoalPause? pause;
-  /// Meta pessoal surpresa: a outra pessoa só sabe que existe (o servidor nem manda a meta para ela).
-  final bool secret;
   /// Data do casal que gerou a meta: 'aniv:ID:ANO' ou 'namoro:ANO' (ex.: 'aniv:2:2027').
   final String? occasion;
-  /// Dia (AAAA-MM-DD) em que a surpresa foi revelada (na mão ou no dia da ocasião), para a comemoração dos dois.
-  final String? revealedAt;
   const Goal(this.id, this.owner, this.name, this.icon, this.targetCents, this.deadline, this.inflationAdjusted, this.createdAt,
-      [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy, this.inflationSince, this.pause, this.secret = false,
-      this.occasion, this.revealedAt]);
+      [this.currency = 'BRL', this.budget, this.tripDate, this.currencyPlan, this.createdBy, this.inflationSince, this.pause,
+      this.occasion]);
 
   /// Pausada no mês [month] (AAAA-MM).
   bool pausedIn(String month) => pause?.covers(month) ?? false;
@@ -159,9 +155,7 @@ class Goal {
         (j['criado_por'] as num?)?.toInt(),
         j['ipca_desde'] as String?,
         GoalPause.parse(j['pausa']),
-        j['secreta'] == true,
         j['ocasiao'] as String?,
-        j['revelada_em'] as String?,
       );
 }
 
@@ -394,7 +388,11 @@ class Wish {
   final List<int> likes; // quem curtiu
   /// Dia (AAAA-MM-DD) em que o preço foi anotado ou conferido (null: desejo antigo, vale o dia em que foi anotado).
   final String? pricedAt;
-  const Wish(this.id, this.title, this.priceCents, this.link, this.goalId, this.createdBy, this.likes, [this.createdAt = '', this.pricedAt]);
+  /// O preço de antes da última mudança e o dia dele (ideia 141); null sem histórico.
+  final int? prevPriceCents;
+  final String? prevPricedAt;
+  const Wish(this.id, this.title, this.priceCents, this.link, this.goalId, this.createdBy, this.likes,
+      [this.createdAt = '', this.pricedAt, this.prevPriceCents, this.prevPricedAt]);
 
   /// Dia do preço: o conferido por último ou, sem ele, o dia em que o desejo foi anotado.
   String? get priceDate => priceCents == null ? null : pricedAt ?? (createdAt.length >= 10 ? createdAt.substring(0, 10) : null);
@@ -411,6 +409,8 @@ class Wish {
         [for (final p in (j['curtidas'] as List? ?? const [])) (p as num).toInt()],
         j['criado_em'] as String? ?? '',
         j['preco_em'] as String?,
+        (j['preco_anterior_centavos'] as num?)?.toInt(),
+        j['preco_anterior_em'] as String?,
       );
 }
 
@@ -460,8 +460,6 @@ class AppData {
   final List<Wish> wishes;
   /// Carinhos nos aportes.
   final List<Reaction> reactions;
-  /// Metas secretas da outra pessoa: só o id e de quem é (nome, valor e prazo ficam no servidor).
-  final List<(int, int)> secretGoals;
   const AppData(this.me, this.people, this.movements, this.goals, this.selic, this.config, this.today,
       [this.rates = const {},
       this.purchases = const [],
@@ -476,8 +474,7 @@ class AppData {
       this.programados = const [],
       this.cards = const [],
       this.wishes = const [],
-      this.reactions = const [],
-      this.secretGoals = const []]);
+      this.reactions = const []]);
 
   /// A outra pessoa do casal (null enquanto ela ainda não entrou no app).
   Person? get partner => people.where((p) => p.id != me.id).firstOrNull;
@@ -508,9 +505,5 @@ class AppData {
         [for (final c in (j['cartelas'] as List? ?? const [])) SavingsCard.fromJson(c as Map<String, dynamic>)],
         [for (final c in (j['desejos'] as List? ?? const [])) Wish.fromJson(c as Map<String, dynamic>)],
         [for (final c in (j['reacoes'] as List? ?? const [])) Reaction.fromJson(c as Map<String, dynamic>)],
-        [
-          for (final c in (j['metas_secretas'] as List? ?? const []))
-            if (int.tryParse('${(c as Map)['dono']}') case final owner?) ((c['id'] as num).toInt(), owner),
-        ],
       );
 }

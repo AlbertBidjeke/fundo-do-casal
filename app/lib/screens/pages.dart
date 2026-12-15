@@ -14,7 +14,6 @@ import 'all_together.dart';
 import 'aporte_sheet.dart';
 import 'cartela_card.dart';
 import 'conquistas_cards.dart';
-import 'couple_goals_cards.dart' show RevealCard;
 import 'challenges.dart';
 import 'couple_cards.dart';
 import 'goals.dart';
@@ -123,7 +122,6 @@ class PersonPage extends StatelessWidget {
         if (mine) MonthTurnPrompt(s), // do dia 1 ao 10: a virada do mês em 3 passos
         if (mine) SinceLastCard(s),
         if (mine) LoveCard(s), // carinhos recebidos e o aporte da outra pessoa esperando um
-        if (mine) RevealCard(s), // surpresa revelada nos últimos dias (ideia 138)
         if (mine) PendingAportesCard(s),
         HeroCard(now, gradient: Palette.hero(idx), title: mine ? 'MINHA CARTEIRA · TESOURO RESERVA' : 'CARTEIRA DE ${person.name.toUpperCase()}'),
         if (streak > 0) StreakChip(streak, ''),

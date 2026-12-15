@@ -152,7 +152,6 @@ class Api {
     String? tripDate,
     bool? inflationAdjusted, // null: o servidor mantém como está
     String? inflationSince, // AAAA-MM dos preços do valor (null: o servidor decide)
-    bool? secret, // meta pessoal surpresa (null: o servidor mantém)
     String? occasion, // data do casal que gerou a meta (só ao criar)
   }) async =>
       ((await _send(id == null ? 'POST' : 'PUT', id == null ? '/metas' : '/metas/$id', {
@@ -166,7 +165,6 @@ class Api {
         'ida': tripDate,
         'corrigir_ipca': ?inflationAdjusted,
         'ipca_desde': ?inflationSince,
-        'secreta': ?secret,
         'ocasiao': ?occasion,
       })) as Map?)?['id'] as int?;
 

@@ -21,13 +21,12 @@ AppData _data({
   List<Movement> moves = const [],
   List<Reaction> reactions = const [],
   List<Wish> wishes = const [],
-  List<(int, int)> secret = const [],
 }) =>
     AppData(me, const [ele, ela], moves, goals, const [], config, today, const {}, const [], const {}, const [], const [], const [], const {},
-        const {}, const [], null, const [], const [], wishes, reactions, secret);
+        const {}, const [], null, const [], const [], wishes, reactions);
 
-Goal _goal(int id, String owner, {String? occasion, bool secret = false}) =>
-    Goal(id, owner, 'Meta', 'redeem', 50000, '2027-03', false, '2027-01-01', 'BRL', null, null, null, null, null, null, secret, occasion);
+Goal _goal(int id, String owner, {String? occasion}) =>
+    Goal(id, owner, 'Meta', 'redeem', 50000, '2027-03', false, '2027-01-01', 'BRL', null, null, null, null, null, null, occasion);
 
 void main() {
   group('datas do casal', () {
@@ -52,7 +51,7 @@ void main() {
     test('sugestão só até 60 dias, sem meta da mesma ocasião e sem as dispensadas', () {
       expect(dateSuggestions(_data(today: '2026-12-01'), {}), isEmpty); // 94 dias antes
       expect(dateSuggestions(_data(), {}).single.occasion, 'aniv:2:2027');
-      expect(dateSuggestions(_data(goals: [_goal(1, '1', occasion: 'aniv:2:2027', secret: true)]), {}), isEmpty);
+      expect(dateSuggestions(_data(goals: [_goal(1, '1', occasion: 'aniv:2:2027')]), {}), isEmpty);
       expect(dateSuggestions(_data(), {'aniv:2:2027'}), isEmpty);
     });
 
@@ -74,35 +73,6 @@ void main() {
       expect(personColorKeys(['roxo', null]), ['roxo', 'rosa']);
       expect(personColorKeys([null, 'verde']), ['verde', 'rosa']);
       expect(personColorKeys(['coral', 'coral']), ['coral', 'verde']);
-    });
-  });
-
-  group('meta secreta', () {
-    test('a outra pessoa recebe só o id e de quem é', () {
-      final d = AppData.fromJson({
-        'eu': {'id': 2, 'email': 'b', 'nome': 'Ela'},
-        'pessoas': [
-          {'id': 1, 'email': 'a', 'nome': 'Ele'},
-          {'id': 2, 'email': 'b', 'nome': 'Ela'},
-        ],
-        'movimentos': [],
-        'metas': [],
-        'metas_secretas': [
-          {'id': 7, 'dono': '1'},
-        ],
-        'selic': [],
-        'config': {},
-        'hoje': '2027-01-20',
-      });
-      expect(d.goals, isEmpty);
-      expect(d.secretGoals, [(7, 1)]);
-    });
-
-    testWidgets('o cartão diz que existe uma surpresa, sem nome nem valor', (tester) async {
-      final s = AppState()..data = _data(me: ela, secret: const [(7, 1)]);
-      await tester.pumpWidget(MaterialApp(home: Scaffold(body: ListView(children: [SurpriseCard(s)]))));
-      expect(find.text('Ele está preparando uma surpresa'), findsOneWidget);
-      expect(find.textContaining('R\$'), findsNothing);
     });
   });
 

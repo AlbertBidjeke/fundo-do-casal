@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../budget.dart';
-import '../couple_dates.dart' show revealDay;
 import '../calc.dart';
 import '../currency.dart';
 import '../deadline.dart';
@@ -35,36 +34,6 @@ const goalIcons = <String, IconData>{
   'celebration': Icons.celebration_outlined,
   'redeem': Icons.redeem,
 };
-
-/// Revela a meta secreta: a outra pessoa passa a ver nome, valor e prazo.
-Future<void> revealGoal(BuildContext context, AppState s, Goal g) async {
-  final partner = s.data!.partner;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: const Text('Revelar a surpresa?'),
-      content: Text('${partner == null ? 'A outra pessoa' : cap(partner.name)} passa a ver "${g.name}", o valor e o prazo.'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Ainda não')),
-        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Revelar 🎁')),
-      ],
-    ),
-  );
-  if (ok != true) return;
-  final err = await s.run((api) => api.saveGoal(
-        id: g.id,
-        name: g.name,
-        icon: g.icon,
-        targetCents: g.targetCents,
-        deadline: g.deadline,
-        couple: false,
-        currency: g.currency,
-        budget: g.budget?.toJson(),
-        tripDate: g.tripDate,
-        secret: false,
-      ));
-  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? 'Surpresa revelada! 🎉')));
-}
 
 /// Escolhe em que moeda a meta aparece (reais, dólar, a moeda da meta...). Só muda a tela, não a meta.
 class CurrencyViewButton extends StatelessWidget {
@@ -275,7 +244,7 @@ class GoalCard extends StatelessWidget {
     };
     final gold = Palette.gold(context);
     final part = splitLabel(s, g);
-    final owner = [g.isCouple ? 'Casal' : cap(d.person(g.personId ?? d.me.id).name), if (g.secret) switch (revealDay(d, g)) { null => 'secreta 🤫', final day => 'secreta 🤫 até ${dateBr(day).substring(0, 5)}' }, ?part].join(' · ');
+    final owner = [g.isCouple ? 'Casal' : cap(d.person(g.personId ?? d.me.id).name), ?part].join(' · ');
     final split = g.isCouple && d.people.length > 1;
     final view = s.viewOf(g);
     final ownView = view == g.currency || (g.currency != 'BRL' && s.rate(g.currency) == null);
@@ -317,12 +286,6 @@ class GoalCard extends StatelessWidget {
             ),
           ),
           HelpButton(Topic.meta, color: fg),
-          if (g.secret && g.personId == d.me.id)
-            IconButton(
-              icon: Icon(Icons.redeem, size: 20, color: fg),
-              tooltip: 'Revelar a surpresa',
-              onPressed: () => revealGoal(context, s, g),
-            ),
           if (g.isCouple || g.personId == d.me.id)
             IconButton(
               icon: Icon(Icons.edit_outlined, size: 20, color: fg),
@@ -534,12 +497,10 @@ class GoalsPage extends StatelessWidget {
               title: 'Nenhuma meta ainda',
               child: const Text('Crie a primeira meta do casal, por exemplo uma viagem.'),
             ),
-          RevealCard(s), // surpresa revelada nos últimos dias (ideia 138)
           CopomCard(s), // só na semana da reunião do Copom
           CoupleDatesCard(s), // perto do aniversário da outra pessoa ou do de namoro
           if (visible.length > 1) FundSplitCard(s),
           for (final g in visible) GoalCard(s, g),
-          SurpriseCard(s), // a outra pessoa tem meta secreta
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: FilledButton.tonalIcon(
@@ -811,7 +772,6 @@ class _GoalEditorState extends State<_GoalEditor> {
   late bool _inflation = widget.g?.inflationAdjusted ?? false;
   late String _icon = widget.g?.icon ?? 'savings';
   late bool _couple = widget.g?.isCouple ?? true;
-  late bool _secret = widget.g?.secret ?? false;
   late String _currency = widget.g?.currency ?? 'BRL';
   // orçamento da viagem (opcional)
   late bool _useBudget = widget.g?.budget != null;
@@ -1133,14 +1093,6 @@ class _GoalEditorState extends State<_GoalEditor> {
                 selected: {_couple},
                 onSelectionChanged: (v) => setState(() => _couple = v.first),
               ),
-              if (!_couple && widget.s.data!.partner != null)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _secret,
-                  onChanged: (v) => setState(() => _secret = v),
-                  title: const Text('Meta secreta 🤫'),
-                  subtitle: Text('${cap(widget.s.data!.partner!.name)} só vê que existe uma surpresa, sem nome nem valor, até você revelar. Ela fica com o que sobra do seu dinheiro depois das outras metas.'),
-                ),
               if (widget.g != null) ...[
                 const SizedBox(height: 16),
                 GoalPhotoPicker(widget.s, widget.g!.id),
@@ -1173,7 +1125,6 @@ class _GoalEditorState extends State<_GoalEditor> {
                               tripDate: _tripDate,
                               inflationAdjusted: adjust,
                               inflationSince: !adjust ? null : keep ? widget.s.goalInflationBase(g) : widget.s.data!.today.substring(0, 7),
-                              secret: !_couple && _secret,
                             ),
                           ),
                         );

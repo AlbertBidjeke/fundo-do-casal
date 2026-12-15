@@ -400,67 +400,6 @@ test('desafio das 52 semanas: precisa de 52 casas, e cada semana guardada vira a
   const v = await a.api('POST', '/cartelas', { token: ele.token, corpo: { valores: [500, 1000] } });
   assert.equal((await dados(ele)).cartelas.find((x) => x.id === v.corpo.id).tipo, 'cartela');
 });
-test('meta secreta: a outra pessoa só sabe que existe, sem nome, valor, prazo, foto nem compras', async () => {
-  const id = await metaNova(ele, { nome: 'Presente dela', dono: 'eu', secreta: true, ocasiao: 'aniv:2:2027' });
-  const minha = await metaDe(id, ele);
-  assert.equal(minha.secreta, true);
-  assert.equal(minha.ocasiao, 'aniv:2:2027');
-  const dela = await dados(ela);
-  assert.equal(dela.metas.find((m) => m.id === id), undefined);
-  assert.deepEqual(dela.metas_secretas.find((m) => m.id === id), { id, dono: String(ele.pessoa.id) });
-  assert.ok(!JSON.stringify(dela).includes('Presente dela'));
-  assert.equal((await a.api('GET', `/metas/${id}/foto`, { token: ela.token })).status, 404);
-  assert.equal((await a.api('PUT', `/metas/${id}`, { token: ela.token, corpo: { nome: 'x', alvo_centavos: 100, prazo: mesBR() } })).status, 403);
-  // meta do casal nunca é secreta
-  const casal = await metaNova(ele, { nome: 'Do casal', secreta: true });
-  assert.equal((await metaDe(casal, ela)).secreta, false);
-  // revelar: os dois veem
-  const r = await a.api('PUT', `/metas/${id}`, { token: ele.token, corpo: { nome: 'Presente dela', alvo_centavos: 100_000_00, prazo: somarMeses(mesBR(), 12), dono: 'eu', secreta: false } });
-  assert.equal(r.status, 200, r.texto);
-  assert.equal((await metaDe(id, ela)).nome, 'Presente dela');
-});
-
-test('meta secreta: compra não conta o que é, sai só de quem prepara, e desejo e meta do casal não viram segredo', async () => {
-  const id = await metaNova(ele, { nome: 'Anel', dono: 'eu', secreta: true });
-  const compra = (corpo) => a.api('POST', '/compras', {
-    token: ele.token,
-    corpo: { meta_id: id, item: 'outro', descricao: 'Anel de prata', data: hojeBR(), valor: 300, valor_brl_centavos: 300_00, origem: 'fundo', ...corpo },
-  });
-  // a surpresa não tira dinheiro da outra pessoa, nem diz que ela pagou
-  assert.equal((await compra({ saques: [{ pessoa_id: ela.pessoa.id, valor_centavos: 300_00 }] })).status, 400);
-  assert.equal((await compra({ origem: 'fora', pago_por: ela.pessoa.id })).status, 400);
-  const r = await compra({ saques: [{ pessoa_id: ele.pessoa.id, valor_centavos: 300_00 }] });
-  assert.equal(r.status, 201, r.texto);
-  const dela = await dados(ela);
-  assert.ok(!JSON.stringify(dela).includes('Anel'), 'o extrato não conta o que é');
-  assert.ok(dela.movimentos.some((m) => m.origem === 'compra' && m.obs === 'Compra' && m.pessoa_id === ele.pessoa.id));
-
-  // a lista de desejos é dos dois: não aponta para uma surpresa
-  const w = await a.api('POST', '/desejos', { token: ele.token, corpo: { titulo: 'Jantar fora' } });
-  assert.equal((await a.api('PUT', `/desejos/${w.corpo.id}`, { token: ele.token, corpo: { meta_id: id } })).status, 400);
-
-  // uma meta que já existia vira secreta: as compras antigas perdem a descrição e o desejo ligado a ela se solta
-  const outra = await metaNova(ele, { nome: 'Relógio', dono: 'eu' });
-  assert.equal((await a.api('POST', '/compras', {
-    token: ele.token,
-    corpo: { meta_id: outra, item: 'outro', descricao: 'Relógio dourado', data: hojeBR(), valor: 100, valor_brl_centavos: 100_00, origem: 'fundo',
-      saques: [{ pessoa_id: ele.pessoa.id, valor_centavos: 100_00 }] },
-  })).status, 201);
-  assert.equal((await a.api('PUT', `/desejos/${w.corpo.id}`, { token: ele.token, corpo: { meta_id: outra } })).status, 200);
-  const virou = await a.api('PUT', `/metas/${outra}`, { token: ele.token, corpo: { nome: 'Relógio', alvo_centavos: 100_000_00, prazo: somarMeses(mesBR(), 12), dono: 'eu', secreta: true } });
-  assert.equal(virou.status, 200, virou.texto);
-  const depois = await dados(ela);
-  assert.ok(!JSON.stringify(depois).includes('Relógio'));
-  assert.equal(depois.desejos.find((x) => x.id === w.corpo.id).meta_id, null);
-  assert.equal((await dados(ele)).desejos.find((x) => x.id === w.corpo.id).meta_id, null, 'solto também para quem criou');
-
-  // meta do casal não some do outro celular
-  const casal = await metaNova(ele, { nome: 'Viagem dos dois' });
-  const r2 = await a.api('PUT', `/metas/${casal}`, { token: ele.token, corpo: { nome: 'Viagem dos dois', alvo_centavos: 100_000_00, prazo: somarMeses(mesBR(), 12), dono: 'eu', secreta: true } });
-  assert.equal(r2.status, 400);
-  assert.ok(await metaDe(casal, ela));
-});
-
 test('cor, apelido e datas: cada um escolhe a própria cor, o apelido é a outra pessoa que dá', async () => {
   assert.equal((await a.api('PUT', '/me', { token: ele.token, corpo: { cor: 'roxo', aniversario: '02-29' } })).status, 200);
   assert.equal((await a.api('PUT', '/me', { token: ela.token, corpo: { cor: 'roxo' } })).status, 409, 'cor repetida');
@@ -516,29 +455,6 @@ test('carinho no aporte: só no da outra pessoa, e o aviso do celular diz quem e
   assert.equal((await dados(ela)).reacoes.filter((r) => r.movimento_id === id).length, 0);
 });
 
-test('surpresa de aniversário se revela sozinha no dia, e revelar na mão guarda o dia da revelação', async () => {
-  const hoje = hojeBR(), ano = Number(hoje.slice(0, 4));
-  assert.equal((await a.api('PUT', '/me', { token: ela.token, corpo: { aniversario: hoje.slice(5) } })).status, 200);
-  const hojeMesmo = await metaNova(ele, { nome: 'Colar', dono: 'eu', secreta: true, ocasiao: `aniv:${ela.pessoa.id}:${ano}` });
-  const anoQueVem = await metaNova(ele, { nome: 'Bolsa', dono: 'eu', secreta: true, ocasiao: `aniv:${ela.pessoa.id}:${ano + 1}` });
-  const semData = await metaNova(ele, { nome: 'Perfume', dono: 'eu', secreta: true });
-  const dela = await dados(ela);
-  const revelada = dela.metas.find((m) => m.id === hojeMesmo);
-  assert.ok(revelada, 'no dia do aniversário ela vê a meta');
-  assert.equal(revelada.secreta, false);
-  assert.equal(revelada.revelada_em, hoje);
-  assert.ok(dela.metas_secretas.some((m) => m.id === anoQueVem), 'a do ano que vem continua secreta');
-  assert.ok(dela.metas_secretas.some((m) => m.id === semData), 'sem data, só revela na mão');
-  // revelar na mão
-  const r = await a.api('PUT', `/metas/${semData}`, { token: ele.token, corpo: { nome: 'Perfume', alvo_centavos: 100_000_00, prazo: somarMeses(mesBR(), 12), dono: 'eu', secreta: false } });
-  assert.equal(r.status, 200, r.texto);
-  assert.equal((await metaDe(semData, ela)).revelada_em, hoje);
-  // editar depois não muda o dia da revelação
-  await a.db.prepare("UPDATE metas SET revelada_em = '2026-01-02' WHERE id = ?").bind(semData).run();
-  await a.api('PUT', `/metas/${semData}`, { token: ele.token, corpo: { nome: 'Perfume caro', alvo_centavos: 100_000_00, prazo: somarMeses(mesBR(), 12), dono: 'eu' } });
-  assert.equal((await metaDe(semData, ela)).revelada_em, '2026-01-02');
-});
-
 test('preço do desejo guarda o dia: muda quando o preço muda ou quando alguém confere', async () => {
   const w = (await a.api('POST', '/desejos', { token: ela.token, corpo: { titulo: 'Bicicleta', preco_centavos: 900_00 } })).corpo.id;
   const doDesejo = async () => (await dados(ele)).desejos.find((x) => x.id === w);
@@ -553,4 +469,44 @@ test('preço do desejo guarda o dia: muda quando o preço muda ou quando alguém
   // sem preço, sem dia
   await a.api('PUT', `/desejos/${w}`, { token: ele.token, corpo: { preco_centavos: null } });
   assert.equal((await doDesejo()).preco_em, null);
+});
+
+test('preço do desejo guarda o de antes: o app mostra quanto subiu ou caiu desde então', async () => {
+  const w = (await a.api('POST', '/desejos', { token: ela.token, corpo: { titulo: 'Fone', preco_centavos: 1000_00 } })).corpo.id;
+  const doDesejo = async () => (await dados(ele)).desejos.find((x) => x.id === w);
+  assert.equal((await doDesejo()).preco_anterior_centavos, null);
+  await a.db.prepare("UPDATE desejos SET preco_em = '2026-08-10' WHERE id = ?").bind(w).run();
+  // subiu: o de antes fica com o dia dele
+  await a.api('PUT', `/desejos/${w}`, { token: ele.token, corpo: { preco_centavos: 1120_00, preco_conferido: true } });
+  let x = await doDesejo();
+  assert.deepEqual([x.preco_centavos, x.preco_em, x.preco_anterior_centavos, x.preco_anterior_em], [1120_00, hojeBR(), 1000_00, '2026-08-10']);
+  // corrigir um erro no mesmo dia compara com o preço de antes de hoje
+  await a.api('PUT', `/desejos/${w}`, { token: ele.token, corpo: { preco_centavos: 1150_00 } });
+  x = await doDesejo();
+  assert.deepEqual([x.preco_anterior_centavos, x.preco_anterior_em], [1000_00, '2026-08-10']);
+  // conferir sem mudar e mudar só o nome não apagam o de antes
+  await a.api('PUT', `/desejos/${w}`, { token: ele.token, corpo: { titulo: 'Fone sem fio', preco_centavos: 1150_00, preco_conferido: true } });
+  assert.equal((await doDesejo()).preco_anterior_centavos, 1000_00);
+  // voltou ao preço de antes no mesmo dia: não há o que comparar
+  await a.api('PUT', `/desejos/${w}`, { token: ele.token, corpo: { preco_centavos: 1000_00 } });
+  assert.equal((await doDesejo()).preco_anterior_centavos, null);
+  // sem preço, sem histórico
+  await a.api('PUT', `/desejos/${w}`, { token: ele.token, corpo: { preco_centavos: null } });
+  x = await doDesejo();
+  assert.deepEqual([x.preco_anterior_centavos, x.preco_anterior_em], [null, null]);
+});
+
+test('a meta secreta saiu do app: o servidor recusa e as metas vão inteiras para os dois', async () => {
+  const r = await a.api('POST', '/metas', { token: ele.token, corpo: { nome: 'Presente', alvo_centavos: 500_00, prazo: somarMeses(mesBR(), 3), dono: 'eu', secreta: true } });
+  assert.equal(r.status, 400);
+  assert.match(r.corpo.erro, /atualize o app/);
+  const id = await metaNova(ele, { nome: 'Relógio', dono: 'eu', secreta: false });
+  const m = await metaDe(id, ela);
+  assert.equal(m.nome, 'Relógio');
+  assert.equal(m.secreta, undefined);
+  assert.equal((await dados(ela)).metas_secretas, undefined);
+  // uma que tenha ficado secreta no banco volta a aparecer ao ser editada
+  await a.db.prepare('UPDATE metas SET secreta = 1 WHERE id = ?').bind(id).run();
+  await a.api('PUT', `/metas/${id}`, { token: ele.token, corpo: { nome: 'Relógio', alvo_centavos: 100_000_00, prazo: somarMeses(mesBR(), 12), dono: 'eu' } });
+  assert.equal((await a.db.prepare('SELECT secreta FROM metas WHERE id = ?').bind(id).first()).secreta, 0);
 });

@@ -1,5 +1,5 @@
 // Datas do casal (ideia 137): o aniversário da outra pessoa e o de namoro. Perto de cada uma, o app sugere uma meta
-// (de presente, secreta; ou do jantar, do casal) e o celular lembra semanas antes, sem valores.
+// (de presente; ou do jantar, do casal) e o celular lembra semanas antes, sem valores.
 
 import 'model.dart';
 
@@ -34,21 +34,6 @@ String nextOccurrence(String mmdd, String today) {
   final y = int.parse(today.substring(0, 4));
   final thisYear = on(y);
   return thisYear.compareTo(today) >= 0 ? thisYear : on(y + 1);
-}
-
-/// Dia (AAAA-MM-DD) do [mmdd] no ano [y]; 29/02 fora do ano bissexto cai em 01/03 (o servidor faz igual).
-String dayInYear(int y, String mmdd) {
-  final leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-  return '$y-${mmdd == '02-29' && !leap ? '03-01' : mmdd}';
-}
-
-/// Dia em que a meta secreta de aniversário se revela sozinha (ideia 138); null se ela não veio de um aniversário.
-String? revealDay(AppData d, Goal g) {
-  final parts = (g.occasion ?? '').split(':');
-  if (!g.secret || parts.length != 3 || parts[0] != 'aniv') return null;
-  final birthday = d.people.where((p) => p.id == int.tryParse(parts[1])).firstOrNull?.birthday;
-  final y = int.tryParse(parts[2]);
-  return birthday == null || y == null ? null : dayInYear(y, birthday);
 }
 
 int daysBetween(String a, String b) => DateTime.parse('${b}T12:00:00Z').difference(DateTime.parse('${a}T12:00:00Z')).inDays;

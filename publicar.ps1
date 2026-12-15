@@ -28,7 +28,8 @@ try {
         @('selic', 'estimada', '006_selic_estimada.sql'), @('metas', 'ipca_desde', '007_ipca_metas.sql'),
         @('metas', 'pausa', '008_pausa_metas.sql'), @('cartelas', 'tipo', '009_tipo_cartelas.sql'),
         @('pessoas', 'cor', '010_cor_pessoas.sql'), @('metas', 'secreta', '011_secreta_metas.sql'),
-        @('metas', 'revelada_em', '012_revelada_metas.sql'), @('desejos', 'preco_em', '013_preco_desejos.sql'))
+        @('metas', 'revelada_em', '012_revelada_metas.sql'), @('desejos', 'preco_em', '013_preco_desejos.sql'),
+        @('desejos', 'preco_anterior_centavos', '014_preco_anterior.sql'), @('desejos', 'preco_anterior_em', '015_preco_anterior_em.sql'))
     $colunas = @{}
     foreach ($mig in $migracoes) {
         if (-not $colunas.ContainsKey($mig[0])) {

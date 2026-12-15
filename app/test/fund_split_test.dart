@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fundo_casal/fund_split.dart';
@@ -92,26 +91,5 @@ void main() {
     expect(cfg.toJson()['pct'], {'1': 70.0, '2': 30.0});
     expect(SplitConfig.parse('{oops').mode, SplitMode.ordem);
     expect(SplitConfig.parse(null).order, isEmpty);
-  });
-
-  test('meta secreta fica com a sobra: as outras metas saem iguais nos dois celulares', () {
-    // pessoa 1 tem meta secreta (id 9); o celular da pessoa 2 não a conhece
-    const casal = SplitGoal(1, null, '2027-06', 1000);
-    const dele = SplitGoal(2, 1, '2027-03', 500);
-    const segredo = SplitGoal(9, 1, '2027-01', 800, secret: true);
-    final pools = {1: 2000.0, 2: 1500.0};
-    for (final cfg in [
-      const SplitConfig(order: [9, 1, 2]),
-      const SplitConfig(mode: SplitMode.porcentagem, pct: {9: 50, 1: 30, 2: 20}),
-    ]) {
-      final dono = splitFund([casal, dele, segredo], pools, cfg);
-      final outra = splitFund([casal, dele], pools, cfg);
-      expect(dono.of(1), closeTo(outra.of(1), 1e-9));
-      expect(dono.of(2), closeTo(outra.of(2), 1e-9));
-      // a surpresa usa só o que sobrou do dinheiro do dono
-      expect(dono.of(9), greaterThan(0));
-      expect(dono.of(9), closeTo(math.min(800, outra.freeByPerson[1]!), 1e-9));
-      expect(dono.freeByPerson[2], closeTo(outra.freeByPerson[2]!, 1e-9));
-    }
   });
 }

@@ -228,7 +228,6 @@ class AppState extends ChangeNotifier {
             pausedFrom: g.pause?.since,
             pausedUntil: g.pause?.until,
             pausedCap: (g.pause?.cents ?? 0) / 100,
-            secret: g.secret,
           ),
     ];
   }

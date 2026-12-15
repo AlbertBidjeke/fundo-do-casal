@@ -51,12 +51,8 @@ class SplitGoal {
   /// Pausa: dos meses [pausedFrom] até antes de [pausedUntil], a meta fica só com [pausedCap] (não recebe dinheiro novo).
   final String? pausedFrom, pausedUntil;
   final double pausedCap;
-
-  /// Meta secreta (só o celular da dona conhece): fica com o que sobra do dinheiro da dona depois das outras metas,
-  /// para a divisão das outras sair igual nos dois celulares.
-  final bool secret;
   const SplitGoal(this.id, this.personId, this.deadline, this.need,
-      {this.pausedFrom, this.pausedUntil, this.pausedCap = 0, this.secret = false});
+      {this.pausedFrom, this.pausedUntil, this.pausedCap = 0});
 
   /// O que a meta pode receber do fundo no mês [month] (AAAA-MM; null: sem olhar a pausa).
   double needIn(String? month) {
@@ -101,14 +97,6 @@ List<SplitGoal> orderedGoals(List<SplitGoal> goals, List<int> order) {
 /// Divide o dinheiro de cada pessoa no fundo ([pools]: id da pessoa → valor) entre as metas, no mês [month]
 /// (AAAA-MM; uma meta pausada nesse mês fica só com a parte que tinha ao pausar).
 FundSplit splitFund(List<SplitGoal> goals, Map<int, double> pools, SplitConfig cfg, {String? month}) {
-  // metas secretas por último, pelo prazo, só com a sobra: o celular da outra pessoa não as conhece e precisa
-  // chegar na mesma divisão das metas que vê
-  if (goals.any((g) => g.secret)) {
-    final open = splitFund([for (final g in goals) if (!g.secret) g], pools, cfg, month: month);
-    final hidden = splitFund([for (final g in goals) if (g.secret) SplitGoal(g.id, g.personId, g.deadline, g.need,
-        pausedFrom: g.pausedFrom, pausedUntil: g.pausedUntil, pausedCap: g.pausedCap)], open.freeByPerson, const SplitConfig(), month: month);
-    return FundSplit({...open.byGoal, ...hidden.byGoal}, hidden.freeByPerson);
-  }
   final avail = {for (final e in pools.entries) e.key: math.max(0.0, e.value)};
   final out = <int, double>{for (final g in goals) g.id: 0};
   final need = {for (final g in goals) g.id: g.needIn(month)};
