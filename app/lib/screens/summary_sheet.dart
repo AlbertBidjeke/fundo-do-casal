@@ -292,14 +292,14 @@ class MilestoneBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final gold = Palette.gold(context);
     return Tooltip(
-      message: '${m.detail} (${monthShort(m.date)})',
+      message: '${m.detailFor(discreet: discreet.value)} (${monthShort(m.date)})',
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(color: gold.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(99)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(m.icon, size: 16, color: gold),
           const SizedBox(width: 6),
-          Text(discreet.value && m.id.startsWith('valor') ? 'Marco do fundo' : m.title,
+          Text(m.titleFor(discreet: discreet.value),
               style: Theme.of(context).textTheme.labelLarge?.copyWith(color: gold, fontWeight: FontWeight.w600)),
         ]),
       ),
@@ -383,10 +383,10 @@ Future<void> showCelebration(BuildContext context, List<Milestone> news) {
                   const SizedBox(height: 16),
                   Text('Novo marco!', style: t.labelLarge?.copyWith(color: gold, letterSpacing: 0.5)),
                   const SizedBox(height: 4),
-                  Text(discreet.value && main.id.startsWith('valor') ? 'Marco do fundo' : main.title,
+                  Text(main.titleFor(discreet: discreet.value),
                       style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800), textAlign: TextAlign.center),
                   const SizedBox(height: 8),
-                  Text(discreet.value && main.id.startsWith('valor') ? 'O fundo do casal chegou a um novo patamar.' : main.detail,
+                  Text(main.detailFor(discreet: discreet.value),
                       textAlign: TextAlign.center, style: t.bodyMedium),
                   if (news.length > 1) ...[
                     const SizedBox(height: 16),

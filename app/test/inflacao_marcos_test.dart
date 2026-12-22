@@ -159,6 +159,36 @@ void main() {
     expect(recentPace(moves, '2026-12-11', personId: 1), 300);
   });
 
+  group('trilha de 12 meses', () {
+    AppState fund(String today, {List<Movement>? moves, List<Goal> goals = const []}) => AppState()
+      ..data = AppData(_me, const [_me], moves ?? [_mov(1, '2026-11-05', MoveType.aporte, 100)], goals, const [], const {}, today)
+      ..portfolio = Portfolio(moves ?? [_mov(1, '2026-11-05', MoveType.aporte, 100)], SelicIndex(_selic()), today);
+    List<Milestone> trails(AppState s) => milestones(s).done.where((m) => m.id.startsWith('trilha:')).toList();
+
+    test('só fica completa quando o 12º mês termina', () {
+      expect(trails(fund('2026-12-22')), isEmpty);
+      expect(trails(fund('2027-10-31')), isEmpty);
+      final done = trails(fund('2027-11-01')).single;
+      expect(done.id, 'trilha:1');
+      expect(done.date, '2027-10-31');
+      expect(done.detail, 'Vocês encheram as 12 colunas do 1º ano. Agora começa a trilha do 2º.');
+    });
+
+    test('comemora uma vez só', () async {
+      SharedPreferences.setMockInitialValues({'marcos_vistos': <String>['rendeu:10']});
+      expect((await newMilestones(fund('2027-10-31'))).map((m) => m.id), isNot(contains('trilha:1')));
+      expect((await newMilestones(fund('2027-11-02'))).map((m) => m.id), contains('trilha:1'));
+      expect(await newMilestones(fund('2027-11-03')), isEmpty);
+    });
+
+    test('no mesmo dia de um marco de valor, a trilha é a que aparece em destaque', () {
+      final s = fund('2027-11-02', moves: [_mov(1, '2026-11-05', MoveType.aporte, 100), _mov(2, '2027-10-20', MoveType.aporte, 900)]);
+      final day = milestones(s).done.where((m) => m.date == '2027-10-31').map((m) => m.id).toList();
+      expect(day, containsAll(['valor:500', 'valor:1000']));
+      expect(day.last, 'trilha:1');
+    });
+  });
+
   group('bolinhas', () {
     AppData on(String today, List<String> dates) =>
         AppData(_me, const [_me], [for (var i = 0; i < dates.length; i++) _mov(i + 1, dates[i], MoveType.aporte, 100)], const [], const [], const {}, today);

@@ -246,18 +246,15 @@ class CouplePage extends StatelessWidget {
           ),
         Builder(builder: (context) {
           final base = p.monthly();
-          final layers = d.people.length < 2
-              ? const <ChartLayer>[]
-              : [
-                  for (var k = 0; k < d.people.length; k++)
-                    ChartLayer(cap(d.people[k].name), Palette.person(context, k), alignTo(base, p.monthly(personId: d.people[k].id))),
-                ];
           return SectionCard(
             title: 'Evolução patrimonial do casal',
             child: EvolutionChart(
               base,
-              color: Theme.of(context).colorScheme.primary,
-              layers: layers,
+              kind: TrailKind.couple,
+              layers: [
+                for (var k = 0; k < d.people.length; k++)
+                  ChartLayer(cap(d.people[k].name), Palette.person(context, k), alignTo(base, p.monthly(personId: d.people[k].id))),
+              ],
               marks: chartSaques(d),
               goal: chartGoal(s),
               // a distância entre o fundo e este valor é o "Ganho real", em reais

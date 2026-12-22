@@ -1,4 +1,4 @@
-// Marcos do casal: valor do fundo, quanto já rendeu, meses seguidos e caminho das metas.
+// Marcos do casal: valor do fundo, quanto já rendeu, meses seguidos, trilhas de 12 meses e caminho das metas.
 // Tudo calculado no celular a partir dos registros; o app só lembra quais já comemorou.
 
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +16,12 @@ class Milestone {
   /// Quando foi atingido (fim do mês em que aconteceu, ou hoje).
   final String date;
   const Milestone(this.id, this.title, this.detail, this.icon, this.date);
+
+  /// No modo discreto, os marcos que dizem quanto dinheiro há saem sem o valor.
+  bool get _money => id.startsWith('valor:') || id.startsWith('rendeu:');
+  String titleFor({required bool discreet}) => !discreet || !_money ? title : id.startsWith('valor:') ? 'Marco do fundo' : 'Marco do rendimento';
+  String detailFor({required bool discreet}) =>
+      !discreet || !_money ? detail : id.startsWith('valor:') ? 'O fundo do casal chegou a um novo patamar.' : 'O rendimento chegou a um novo patamar.';
 }
 
 class NextMilestone {
@@ -79,6 +85,16 @@ MilestoneBoard milestones(AppState s) {
       }
     }
   }
+  // trilha de 12 meses do gráfico: completa quando o 12º mês termina, e a do ano seguinte começa
+  for (var year = 1; months.length > 12 * year; year++) {
+    done.add(Milestone(
+      'trilha:$year',
+      year == 1 ? 'Trilha de 12 meses completa' : 'Trilha do $yearº ano completa',
+      'Vocês encheram as 12 colunas do $yearº ano. Agora começa a trilha do ${year + 1}º.',
+      Icons.workspace_premium,
+      months[12 * year - 1].date,
+    ));
+  }
   // caminho das metas (pela cotação de hoje, nas metas em outra moeda)
   for (final g in d.goals) {
     final target = s.goalTargetBrl(g);
@@ -100,7 +116,9 @@ MilestoneBoard milestones(AppState s) {
       ));
     }
   }
-  done.sort((a, b) => a.date.compareTo(b.date));
+  // o último é o que a comemoração mostra em destaque: no mesmo dia, meta alcançada, depois trilha completa, depois o resto
+  int rank(Milestone m) => m.id.startsWith('meta:') && m.id.endsWith(':100') ? 2 : m.id.startsWith('trilha:') ? 1 : 0;
+  done.sort((a, b) => a.date != b.date ? a.date.compareTo(b.date) : rank(a).compareTo(rank(b)));
 
   // próximo marco de valor
   final now = months.last.gross;

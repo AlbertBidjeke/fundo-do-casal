@@ -26,7 +26,7 @@ class ChartGoal {
   const ChartGoal(this.name, this.level, this.deadline, this.monthly, this.rate);
 }
 
-/// Faixa de uma pessoa no gráfico do casal (áreas empilhadas), com um ponto para cada ponto do gráfico.
+/// Parte do dinheiro (uma das pessoas, ou o fundo e os outros investimentos), com um ponto para cada ponto do gráfico.
 class ChartLayer {
   final String name;
   final Color color;
@@ -40,425 +40,442 @@ List<Snapshot> alignTo(List<Snapshot> base, List<Snapshot> mine) {
   return [for (final b in base) byDate[b.date] ?? Snapshot(b.date, 0, 0, 0)];
 }
 
-/// Evolução patrimonial: uma coluna por mês e, em cima, o valor do mês tocado (ou de hoje). A coluna é dividida entre
-/// as faixas de [layers] (o casal, ou o fundo e os outros investimentos); sem elas, entre o que foi colocado e o que
-/// rendeu. Opcional: saques marcados e a meta com a projeção no ritmo atual.
+/// Valor curto para caber em cima de uma coluna: R$ 403, 1,2 mil.
+String chartMoney(double v) => v >= 1000
+    ? '${(v / 1000).toStringAsFixed(v >= 10000 ? 0 : 1).replaceAll('.', ',').replaceAll(RegExp(r',0$'), '')} mil'
+    : 'R\$ ${v.round()}';
+
+/// Resumo da meta embaixo do gráfico: quando chega no ritmo atual, ou quanto fica faltando no prazo.
+String goalPaceText(ChartGoal goal, Snapshot today, List<({double invested, double total})> proj, int ahead) {
+  final current = today.gross;
+  if (current >= goal.level) return 'O fundo já tem o que a meta ${goal.name} precisa.';
+  final pace = goal.monthly > 0 ? ' (${money(goal.monthly)} por mês)' : '';
+  if (ahead == 0) return 'O prazo da meta ${goal.name} é este mês.';
+  final reach = monthsToReach(current, goal.level, goal.monthly, goal.rate);
+  if (reach != null && reach <= ahead) {
+    final t0 = parseIso(today.date);
+    final when = deadlineBr(isoDate(DateTime.utc(t0.year, t0.month + reach, 1)).substring(0, 7));
+    final early = ahead - reach;
+    return 'No ritmo atual$pace, chega na meta em $when${early > 0 ? ', ${early == 1 ? '1 mês' : '$early meses'} antes do prazo' : ', bem no prazo'}.';
+  }
+  return 'No ritmo atual$pace, em ${deadlineBr(goal.deadline)} o fundo chega a ${moneyShort(proj.last.total)}; a meta pede ${moneyShort(goal.level)}.';
+}
+
+/// A cor da coluna: de baixo para cima, a de cada parte ocupa o tamanho dela, e uma passa suavemente para a outra.
+LinearGradient trailGradient(List<(Color, double)> amounts, Color fallback) {
+  final sum = amounts.fold(0.0, (a, p) => a + math.max(0.0, p.$2));
+  final parts = sum <= 0 ? const <(Color, double)>[] : [for (final (c, v) in amounts) if (v / sum >= 0.005) (c, v / sum)];
+  if (parts.length < 2) {
+    final c = parts.isEmpty ? (amounts.isEmpty ? fallback : amounts.first.$1) : parts.first.$1;
+    return LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [c, Color.lerp(c, Colors.white, 0.22)!]);
+  }
+  final colors = [parts.first.$1], stops = [0.0];
+  var at = 0.0;
+  for (var k = 0; k + 1 < parts.length; k++) {
+    at += parts[k].$2;
+    // a passagem fica em volta da divisão, sem invadir quem tem pouco
+    final half = math.min(0.25, math.min(parts[k].$2, parts[k + 1].$2) / (parts.length > 2 ? 2 : 1));
+    colors.addAll([parts[k].$1, parts[k + 1].$1]);
+    stops.addAll([math.max(0.0, at - half), math.min(1.0, at + half)]);
+  }
+  return LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [...colors, parts.last.$1], stops: [...stops, 1.0]);
+}
+
+/// A coluna de uma pessoa ou de um investimento: a cor vai do tom escuro ao claro, e a ponta é a parte que rendeu.
+LinearGradient soloGradient(Color base, Color earn, double earned) {
+  final deep = Color.lerp(base, Colors.black, 0.28)!, light = Color.lerp(base, Colors.white, 0.18)!;
+  if (earned < 0.00005) return LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [deep, light]);
+  // o rendimento do começo é fino demais para aparecer: a ponta tem pelo menos 5% da coluna
+  final tip = earned.clamp(0.05, 1.0), half = math.min(0.25, math.min(tip, 1 - tip));
+  return LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [deep, light, earn, earn], stops: [0, 1 - tip - half, 1 - tip + half, 1]);
+}
+
+/// De quem é a trilha: muda a cor das colunas e os quadros embaixo dela.
+enum TrailKind {
+  /// O fundo de uma pessoa ou um investimento: colocado, rendeu e quanto sai se sacar.
+  single,
+  /// O fundo do casal: o dinheiro dos dois numa coluna só.
+  couple,
+  /// O fundo e os outros investimentos.
+  together,
+}
+
+/// Evolução patrimonial: uma trilha de 12 meses, contados do primeiro aporte, que vai enchendo mês a mês. Quando o
+/// dinheiro tem partes ([layers]: as duas pessoas, ou o fundo e os outros investimentos), a cor de uma passa para a da
+/// outra na altura da parte de cada uma naquele mês; sem partes, a ponta da coluna tem a cor do rendimento.
+/// Depois de um ano começa outra trilha, e as antigas continuam nos botões.
 class EvolutionChart extends StatefulWidget {
-  final List<Snapshot> points;
+  final List<Snapshot> points; // um por mês, o último é hoje
+  final TrailKind kind;
   final Color? color;
+  final List<ChartLayer> layers;
   final List<ChartMark> marks;
   final ChartGoal? goal;
-  final List<ChartLayer> layers;
-  /// No casal: quanto o dinheiro precisaria valer em cada ponto só para acompanhar a inflação (aportes corrigidos).
-  /// A diferença para o valor do fundo é o "Ganho real" em cima do gráfico.
+  /// Do casal: quanto o dinheiro precisaria valer em cada mês só para acompanhar a inflação. A diferença é o "Ganho real".
   final List<double>? inflation;
-  const EvolutionChart(this.points, {super.key, this.color, this.marks = const [], this.goal, this.layers = const [], this.inflation});
+  const EvolutionChart(this.points, {super.key, this.kind = TrailKind.single, this.color, this.layers = const [], this.marks = const [], this.goal, this.inflation});
 
   @override
   State<EvolutionChart> createState() => _EvolutionChartState();
 }
 
 class _EvolutionChartState extends State<EvolutionChart> {
-  int? _touched; // ponto sob o dedo (null: hoje)
-  int? _period; // meses mostrados (null: tudo)
+  static const _size = 12;
+  int? _touched; // mês sob o dedo, contado do primeiro aporte (null: o último da trilha)
+  int? _year; // trilha mostrada (null: a de agora)
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
-    final muted = Palette.muted(context);
-    final all = widget.points;
-    if (all.isEmpty) {
+    final muted = Palette.muted(context), loss = Palette.loss(context);
+    final pts = widget.points;
+    if (pts.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 24),
         child: Text('O gráfico aparece depois do primeiro aporte.', style: t.bodyMedium),
       );
     }
-
-    // período mostrado
-    final periods = <(int?, String)>[if (all.length > 6) (6, '6 meses'), if (all.length > 12) (12, '1 ano'), (null, 'Tudo')];
-    final period = periods.any((p) => p.$1 == _period) ? _period : null;
-    final start = period == null ? 0 : math.max(0, all.length - period);
-    final pts = all.sublist(start);
-    // de uma pessoa (ou de um investimento): o que foi colocado embaixo, o que rendeu em cima
-    final single = widget.layers.isEmpty;
-    final inv = widget.color ?? cs.primary;
-    // quem escolheu o dourado como a sua cor vê o rendimento em verde, para as duas faixas não se confundirem
-    final golden = personColors['dourado']!;
-    final earn = inv == golden.light || inv == golden.dark ? Palette.gain(context) : Palette.gold(context);
-    final source = single
-        ? [
-            ChartLayer('Colocado', inv, [for (final p in all) Snapshot(p.date, 0, math.min(p.invested, p.gross), 0)]),
-            ChartLayer('Rendeu', earn, [for (final p in all) Snapshot(p.date, 0, math.max(0.0, p.earnings), 0)]),
-          ]
-        : widget.layers;
-    // só as faixas com algum valor no período
-    final layers = [
-      for (final l in source)
-        if (l.points.length == all.length && l.points.skip(start).any((p) => p.gross.abs() >= 0.005))
-          ChartLayer(l.name, l.color, l.points.sublist(start)),
-    ];
-    final infl = !single && widget.inflation?.length == all.length ? widget.inflation!.sublist(start) : null;
     final last = pts.length - 1;
-    final today = all.last.date;
+    final years = last ~/ _size + 1;
+    final year = math.min(_year ?? years - 1, years - 1);
+    final start = year * _size;
+    final end = math.min(last, start + _size - 1); // último mês desta trilha que já existe
+    final t0 = parseIso(pts.first.date);
+    String monthAt(int i) => isoDate(DateTime.utc(t0.year, t0.month + i, 1));
 
     // projeção no ritmo atual até o prazo da meta
-    final goal = widget.goal;
-    final ahead = goal == null ? 0 : math.max(0, monthsUntil(today, goal.deadline));
+    final goal = widget.goal != null && widget.goal!.level > 0 ? widget.goal : null;
+    final ahead = goal == null ? 0 : math.max(0, monthsUntil(pts.last.date, goal.deadline));
     final proj = goal == null || ahead == 0 ? const <({double invested, double total})>[] : project(pts.last.gross, goal.monthly, goal.rate, ahead);
-    final maxX = last + math.max<int>(0, proj.length - 1);
-    final t0 = parseIso(today);
-    String monthAt(int i) => i <= last ? pts[i].date : isoDate(DateTime.utc(t0.year, t0.month + (i - last), 1));
+    final reach = math.min(start + _size - 1, last + math.max<int>(0, proj.length - 1)); // último mês com valor, contando a projeção
+    double total(int i) => i <= last ? pts[i].gross : proj[i - last].total;
+    // um investimento que vale menos do que foi colocado: o pedaço que falta aparece em cima da coluna
+    double missing(int i) => widget.kind == TrailKind.single && i <= last ? math.max(0.0, pts[i].invested - pts[i].gross) : 0;
+    final lost = [for (var i = start; i <= end; i++) missing(i)].any((v) => v >= 0.005);
 
-    var maxY = 0.0;
-    for (final p in pts) {
-      maxY = math.max(maxY, single ? math.max(p.gross, p.invested) : p.gross);
+    // o alto da trilha: a meta, quando o prazo cai nela; sem meta, sobra espaço no começo do ano para o dinheiro crescer
+    final due = goal != null && last + ahead >= start && last + ahead < start + _size;
+    var top = 0.0;
+    for (var i = start; i <= reach; i++) {
+      top = math.max(top, total(i) + missing(i));
     }
-    for (final p in proj) {
-      maxY = math.max(maxY, p.total);
+    if (due) {
+      top = math.max(top, goal.level);
+    } else if (reach == end) {
+      top /= 0.5 + 0.5 * (end - start + 1) / _size;
     }
-    if (goal != null && goal.level > 0) maxY = math.max(maxY, goal.level);
-    if (maxY <= 0) maxY = 1;
+    if (top <= 0) top = 1;
+    // com o prazo mais longe, a linha também aparece se o ritmo atual já chega nela nesta trilha
+    final goalHere = goal != null && (due || (year == years - 1 && goal.level <= top));
 
-    final sel = (_touched ?? last).clamp(0, maxX).toInt();
-    final header = [
-      _header(context, pts, single ? source : layers, single, proj, sel, last, monthAt, infl),
-      if (periods.length > 1) ...[
+    final sel = (_touched ?? end).clamp(start, reach).toInt();
+    final withdrawn = <String, String>{};
+    for (final m in widget.marks) {
+      withdrawn.update(m.date.substring(0, 7), (v) => v.split('\n').contains(m.label) ? v : '$v\n${m.label}', ifAbsent: () => m.label);
+    }
+    String? withdrawal(int i) => i <= last ? withdrawn[monthAt(i).substring(0, 7)] : null;
+    final anyWithdrawal = [for (var i = start; i <= end; i++) withdrawal(i)].nonNulls.isNotEmpty;
+    final base = widget.color ?? cs.primary;
+    // quem escolheu o dourado como a sua cor vê o rendimento em verde
+    final golden = personColors['dourado']!;
+    final earn = base == golden.light || base == golden.dark ? Palette.gain(context) : Palette.gold(context);
+    final blend = widget.layers.isEmpty ? base : Color.lerp(widget.layers.first.color, widget.layers.last.color, 0.5)!;
+    LinearGradient gradient(int i) => widget.layers.isEmpty
+        ? soloGradient(base, earn, pts[i].gross <= 0 ? 0 : pts[i].earnings / pts[i].gross)
+        : trailGradient([for (final l in widget.layers) (l.color, l.points[i].gross)], base);
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ..._header(context, sel, last, proj, monthAt, end - start + 1, last > end),
+      if (years > 1) ...[
         const SizedBox(height: 8),
         Wrap(spacing: 8, children: [
-          for (final (n, text) in periods)
+          for (var y = 0; y < years; y++)
             ChoiceChip(
-              label: Text(text),
+              label: Text('${y + 1}º ano'),
               visualDensity: VisualDensity.compact,
-              selected: period == n,
+              selected: y == year,
               onSelected: (_) => setState(() {
-                _period = n;
+                _year = y;
                 _touched = null;
               }),
             ),
         ]),
       ],
-    ];
-    final goalNote = [
-      if (goal != null && goal.level > 0) ...[
-        const SizedBox(height: 10),
-        Text(_goalText(goal, pts.last.gross, proj, ahead), style: t.bodySmall?.copyWith(color: muted)),
+      const SizedBox(height: 10),
+      _trail(context, start, end, last, reach, sel, top, goalHere ? goal.level : null, total, missing, monthAt, withdrawal, gradient, blend),
+      if (withdrawal(sel) != null) ...[
+        const SizedBox(height: 6),
+        Text(withdrawal(sel)!, style: t.labelSmall?.copyWith(color: loss)),
       ],
-    ];
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ...header,
-      const SizedBox(height: 12),
-      _columns(context, pts, layers, single, proj, sel, last, maxX, maxY, monthAt),
-      ...goalNote,
+      const SizedBox(height: 14),
+      _boxes(context, sel, last, proj, base, earn),
+      if (goalHere || reach > end || lost || anyWithdrawal) ...[
+        const SizedBox(height: 12),
+        Wrap(spacing: 16, runSpacing: 6, children: [
+          if (lost) ChartLegend(loss.withValues(alpha: 0.4), 'Abaixo do colocado'),
+          if (anyWithdrawal) ChartLegend(loss, widget.marks.every((m) => m.label == 'Resgate') ? 'Mês com resgate' : 'Mês com saque'),
+          if (goalHere) ChartLegend(cs.onSurface.withValues(alpha: 0.7), 'Meta · ${goal.name}', dashed: true),
+          if (reach > end) ChartLegend(blend.withValues(alpha: 0.4), 'No ritmo atual'),
+        ]),
+      ],
+      if (goal != null) ...[
+        const SizedBox(height: 10),
+        Text(goalPaceText(goal, pts.last, proj, ahead), style: t.bodySmall?.copyWith(color: muted)),
+      ],
     ]);
   }
 
-  /// Uma coluna por mês, dividida entre as faixas; os meses da projeção vêm claros, só com o contorno. O valor fica
-  /// em cima da coluna (com muitos meses, só no alto do gráfico). Um investimento que vale menos do que foi colocado
-  /// ganha, em cima, o pedaço que falta. Toque ou arraste para ver o mês.
-  Widget _columns(BuildContext context, List<Snapshot> pts, List<ChartLayer> layers, bool single, List<({double invested, double total})> proj,
-      int sel, int last, int maxX, double maxY, String Function(int) monthAt) {
-    const plotH = 168.0, labelH = 22.0, topH = 30.0; // em cima, lugar para a etiqueta do valor
+  /// O mês escolhido (ou hoje), o valor dos dois junto e quanto mudou desde o mês anterior.
+  List<Widget> _header(BuildContext context, int i, int last, List<({double invested, double total})> proj, String Function(int) monthAt, int filled, bool complete) {
+    final t = Theme.of(context).textTheme;
+    final pts = widget.points;
+    final muted = Palette.muted(context);
+    final month = monthAt(i);
+    final title = i > last
+        ? '${monthName(month)} de ${month.substring(0, 4)} · no ritmo atual'
+        : (i == last ? 'Hoje, ${dateBr(pts[i].date)}' : 'Fim de ${monthName(month)} de ${month.substring(0, 4)}');
+    final change = i > 0 && i <= last ? pts[i].gross - pts[i - 1].gross : null;
+    final up = (change ?? 0) >= 0;
+    final color = up ? Palette.gain(context) : Palette.loss(context);
+    final gold = Palette.gold(context);
+    return [
+      Row(children: [
+        Expanded(flex: 3, child: Text(title, style: t.labelMedium?.copyWith(color: muted))),
+        const SizedBox(width: 8),
+        // com a letra do celular muito grande, o texto encolhe em vez de sair do cartão
+        Expanded(
+          flex: 2,
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              // o ano já terminou: o selo fica dourado
+              decoration: BoxDecoration(color: complete ? gold.withValues(alpha: 0.18) : Palette.soft(context), borderRadius: BorderRadius.circular(99)),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (complete) ...[Icon(Icons.workspace_premium, size: 14, color: gold), const SizedBox(width: 4)],
+                  Text('$filled de 12 meses', style: numStyle(t.labelSmall, color: complete ? Theme.of(context).colorScheme.onSurface : muted)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 2),
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(money(i > last ? proj[i - last].total : pts[i].gross), style: numStyle(t.headlineLarge)),
+      ),
+      if (change != null && change.abs() >= 0.005)
+        Row(children: [
+          Icon(up ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 16, color: color),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text('${money(change.abs())} a ${up ? 'mais' : 'menos'} que em ${monthName(monthAt(i - 1))}', style: numStyle(t.bodySmall, weight: FontWeight.w600, color: color)),
+          ),
+        ]),
+    ];
+  }
+
+  Widget _trail(BuildContext context, int start, int end, int last, int reach, int sel, double top, double? goalLevel, double Function(int) total, double Function(int) missing,
+      String Function(int) monthAt, String? Function(int) withdrawal, LinearGradient Function(int) gradient, Color blend) {
+    const plotH = 168.0, labelH = 24.0, topH = 28.0; // em cima, lugar para a etiqueta do valor
     final cs = Theme.of(context).colorScheme;
-    final muted = Palette.muted(context), loss = Palette.loss(context);
-    // de uma pessoa, o dourado já é o rendimento: a projeção usa a cor dela
-    final ahead = single ? widget.color ?? cs.primary : Palette.gold(context);
-    final goalColor = cs.onSurface.withValues(alpha: 0.7);
     final small = Theme.of(context).textTheme.labelSmall;
-    final goal = widget.goal;
-    final n = maxX + 1;
-    final withdrawn = <String, String>{};
-    for (final m in widget.marks) {
-      withdrawn.update(m.date.substring(0, 7), (v) => v.split('\n').contains(m.label) ? v : '$v\n${m.label}', ifAbsent: () => m.label);
-    }
-    // quanto falta para voltar ao que foi colocado
-    double missing(int i) => single && i <= last ? math.max(0.0, pts[i].invested - pts[i].gross) : 0;
-    final lost = [for (var i = 0; i <= last; i++) missing(i)].any((v) => v >= 0.005);
-    double height(double v) => (v / maxY).clamp(0.0, 1.0) * plotH;
-    double total(int i) => i <= last ? pts[i].gross : proj[i - last].total;
-    String short(double v) => v >= 1000
-        ? '${(v / 1000).toStringAsFixed(v >= 10000 ? 0 : 1).replaceAll('.', ',').replaceAll(RegExp(r',0$'), '')} mil'
-        : 'R\$ ${v.round()}';
+    final muted = Palette.muted(context), loss = Palette.loss(context);
+    final dark = cs.brightness == Brightness.dark;
+    double height(double v) => v < 0.005 ? 0 : math.max(4.0, (v / top).clamp(0.0, 1.0) * plotH);
+    return LayoutBuilder(builder: (context, box) {
+      final slot = box.maxWidth / _size;
+      final barW = math.min(30.0, slot * 0.72);
+      void pick(double dx) {
+        final i = (start + (dx / slot).floor()).clamp(start, reach); // meses vazios: fica no último com valor
+        if (i != sel) setState(() => _touched = i);
+      }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      LayoutBuilder(builder: (context, box) {
-        final slot = box.maxWidth / n;
-        final barW = math.max(2.0, math.min(48.0, slot * 0.64));
-        final step = math.max(1, (46 / slot).ceil()); // um mês escrito a cada [step], mais o escolhido, sem encostar um no outro
-        void pick(double dx) {
-          final i = (dx / slot).floor().clamp(0, maxX);
-          if (i != sel) setState(() => _touched = i);
-        }
-        final radius = Radius.circular(math.min(10, barW / 2.6));
-        // a cor um pouco mais clara em cima, para a coluna ter volume
-        LinearGradient shade(Color c) => LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color.lerp(c, Colors.white, 0.22)!, c],
-            );
-
-        Widget column(int i, double h) {
-          final shape = BorderRadius.vertical(top: radius, bottom: const Radius.circular(3));
-          if (i > last) {
-            return ClipRRect(borderRadius: shape, child: CustomPaint(size: Size(barW, h), painter: _Stripes(ahead)));
-          }
-          final parts = [for (final (k, l) in layers.indexed) if (l.points[i].gross >= 0.005) (k, l.color, l.points[i].gross)];
-          final gap = h > 14 ? 2.0 : 0.0;
-          final room = math.max(0.0, h - gap * (parts.length - 1)), sum = parts.fold(0.0, (a, p) => a + p.$3);
-          // uma faixa muito fina (o rendimento do começo) fica com 3 px, tirados da maior, para dar para ver
-          final sizes = [for (final p in parts) math.max(math.min(3.0, room / parts.length), room * p.$3 / sum)];
-          if (sizes.isNotEmpty) {
-            sizes[sizes.indexOf(sizes.reduce(math.max))] -= sizes.fold(0.0, (a, b) => a + b) - room;
-          }
-          return ClipRRect(
-            borderRadius: shape,
-            child: SizedBox(
-              width: barW,
-              height: h,
-              child: Column(verticalDirection: VerticalDirection.up, children: [
-                for (final (n, (k, c, _)) in parts.indexed) ...[
-                  if (n > 0) SizedBox(height: gap),
-                  Container(key: ValueKey('faixa-$i-$k'), width: barW, height: sizes[n], decoration: BoxDecoration(gradient: shade(c))),
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (d) => pick(d.localPosition.dx),
+        onHorizontalDragUpdate: (d) => pick(d.localPosition.dx),
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey('trilha-$start'), // outro ano: as colunas enchem de novo
+          tween: Tween(begin: 0, end: 1),
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 900),
+          builder: (context, v, _) {
+            // uma coluna depois da outra, da esquerda para a direita
+            double grow(int k) => Curves.easeOutCubic.transform(((v - 0.4 * k / _size) / 0.6).clamp(0.0, 1.0));
+            return SizedBox(
+              height: plotH + labelH + topH,
+              child: Stack(children: [
+                for (var k = 0; k < _size; k++)
+                  Positioned(
+                    left: slot * (k + 0.5) - barW / 2,
+                    bottom: labelH,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(barW / 2),
+                      child: Container(
+                        width: barW,
+                        height: plotH,
+                        color: cs.onSurface.withValues(alpha: dark ? 0.09 : 0.055),
+                        alignment: Alignment.bottomCenter,
+                        child: start + k > reach
+                            ? null
+                            : AnimatedOpacity(
+                                duration: const Duration(milliseconds: 180),
+                                opacity: _touched == null || start + k == sel ? 1 : 0.5,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(barW / 2),
+                                  child: SizedBox(
+                                    key: ValueKey('mes-${start + k}'),
+                                    width: barW,
+                                    height: height(total(start + k)) * grow(k),
+                                    child: start + k > last
+                                        ? CustomPaint(painter: ChartStripes(blend))
+                                        : DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              gradient: gradient(start + k),
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+                for (var k = 0; k < _size; k++)
+                  if (v == 1 && start + k <= last && missing(start + k) >= 0.005)
+                    Positioned(
+                      left: slot * (k + 0.5) - barW / 2,
+                      bottom: labelH + height(total(start + k)),
+                      child: Container(
+                        key: ValueKey('falta-${start + k}'),
+                        width: barW,
+                        height: math.max(4.0, (missing(start + k) / top) * plotH),
+                        decoration: BoxDecoration(color: loss.withValues(alpha: 0.14), border: Border.all(color: loss.withValues(alpha: 0.7)), borderRadius: BorderRadius.circular(barW / 3)),
+                      ),
+                    ),
+                if (goalLevel != null) ...[
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: labelH + height(goalLevel) - 1,
+                    child: Row(children: [
+                      for (var k = 0; k < 40; k++)
+                        Expanded(child: Container(height: 1.5, margin: const EdgeInsets.only(right: 3), color: cs.onSurface.withValues(alpha: 0.7))),
+                    ]),
+                  ),
+                  Positioned(
+                    right: 0,
+                    bottom: labelH + height(goalLevel) - 10,
+                    child: Container(
+                      width: 19,
+                      height: 19,
+                      decoration: BoxDecoration(color: cs.inverseSurface, shape: BoxShape.circle),
+                      child: Icon(Icons.flag_rounded, size: 12, color: cs.onInverseSurface),
+                    ),
+                  ),
+                ],
+                // o valor do mês escolhido, em cima da coluna dele
+                if (!discreet.value && total(sel) >= 0.005)
+                  Positioned(
+                    left: (slot * (sel - start + 0.5) - 40).clamp(0.0, math.max(0.0, box.maxWidth - 80)).toDouble(),
+                    width: 80,
+                    bottom: labelH + height(total(sel) + missing(sel)) * grow(sel - start) + 5,
+                    child: Align(
+                      alignment: Alignment((((slot * (sel - start + 0.5)) - (slot * (sel - start + 0.5) - 40).clamp(0.0, math.max(0.0, box.maxWidth - 80))) / 40 - 1).clamp(-1.0, 1.0).toDouble(), 0),
+                      child: Opacity(
+                        opacity: grow(sel - start),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(color: cs.inverseSurface, borderRadius: BorderRadius.circular(99)),
+                          child: Text(chartMoney(total(sel)), maxLines: 1, style: numStyle(small, weight: FontWeight.w700, color: cs.onInverseSurface)),
+                        ),
+                      ),
+                    ),
+                  ),
+                for (var k = 0; k < _size; k++) ...[
+                  Positioned(
+                    left: slot * k,
+                    width: slot,
+                    bottom: 0,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        monthShort(monthAt(start + k)).split('/').first,
+                        style: small?.copyWith(letterSpacing: 0, color: start + k == sel ? cs.onSurface : muted, fontWeight: start + k == sel ? FontWeight.w700 : null),
+                      ),
+                    ),
+                  ),
+                  if (start + k <= last && withdrawal(start + k) != null)
+                    Positioned(
+                      left: slot * (k + 0.5) - 4,
+                      bottom: labelH - 4,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(color: loss, shape: BoxShape.circle, border: Border.all(color: Palette.card(context), width: 1)),
+                      ),
+                    ),
                 ],
               ]),
-            ),
-          );
-        }
-
-        // centro da coluna, sem deixar o texto sair do cartão
-        Widget centered(int i, double bottom, Widget child) {
-          const w = 72.0;
-          final left = (slot * (i + 0.5) - w / 2).clamp(0.0, math.max(0.0, box.maxWidth - w)).toDouble();
-          final c = slot * (i + 0.5) - left; // onde está o centro da coluna dentro da caixa
-          final align = c < w / 2 - 0.5 ? Alignment.centerLeft : (c > w / 2 + 0.5 ? Alignment.centerRight : Alignment.center);
-          return Positioned(left: left, bottom: bottom, width: w, child: Align(alignment: align, child: child));
-        }
-
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (d) => pick(d.localPosition.dx),
-          onHorizontalDragUpdate: (d) => pick(d.localPosition.dx),
-          child: TweenAnimationBuilder<double>(
-            key: ValueKey('$n-${pts.first.date}'), // outro período: as colunas crescem de novo
-            tween: Tween(begin: 0, end: 1),
-            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 800),
-            builder: (context, v, _) {
-              // uma coluna depois da outra, da esquerda para a direita
-              double grow(int i) => Curves.easeOutCubic.transform(((v - 0.4 * i / n) / 0.6).clamp(0.0, 1.0));
-              return SizedBox(
-                height: plotH + labelH + topH,
-                child: Stack(children: [
-                  // o mês escolhido (ou hoje) fica numa faixa clara
-                  if (n > 1)
-                    AnimatedPositioned(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOut,
-                      left: slot * sel + math.min(2, slot * 0.05),
-                      width: slot - 2 * math.min(2, slot * 0.05),
-                      top: 0,
-                      bottom: 0,
-                      child: Container(decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.055), borderRadius: BorderRadius.circular(math.min(12, slot / 3)))),
-                    ),
-                  for (var i = 0; i < n; i++)
-                    Positioned(
-                      left: slot * (i + 0.5) - barW / 2,
-                      bottom: labelH + 1,
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 180),
-                        opacity: _touched == null || i == sel ? 1 : 0.5,
-                        child: column(i, height(total(i)) * grow(i)),
-                      ),
-                    ),
-                  for (var i = 0; i <= last; i++)
-                    if (v == 1 && height(missing(i)) >= 1)
-                      Positioned(
-                        left: slot * (i + 0.5) - barW / 2,
-                        bottom: labelH + 1 + height(total(i)),
-                        child: Container(
-                          width: barW,
-                          height: height(missing(i)),
-                          decoration: BoxDecoration(color: loss.withValues(alpha: 0.12), border: Border.all(color: loss.withValues(alpha: 0.7))),
-                        ),
-                      ),
-                  if (goal != null && goal.level > 0)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: labelH + height(goal.level),
-                      child: Row(children: [
-                        for (var k = 0; k < 40; k++)
-                          Expanded(child: Container(height: 1.5, margin: const EdgeInsets.only(right: 3), color: goalColor)),
-                      ]),
-                    ),
-                  if (goal != null && goal.level > 0)
-                    Positioned(
-                      left: 0,
-                      bottom: labelH + height(goal.level) - 9,
-                      child: Container(
-                        width: 19,
-                        height: 19,
-                        decoration: BoxDecoration(color: cs.inverseSurface, shape: BoxShape.circle),
-                        child: Icon(Icons.flag_rounded, size: 12, color: cs.onInverseSurface),
-                      ),
-                    ),
-                  // com colunas estreitas, o valor fica só em cima do gráfico
-                  if (!discreet.value && slot >= 52)
-                    for (var i = 0; i < n; i++)
-                      if (total(i) > 0)
-                        centered(
-                          i,
-                          labelH + height(total(i) + missing(i)) * grow(i) + 5,
-                          Opacity(
-                            opacity: grow(i),
-                            child: Container(
-                              padding: EdgeInsets.symmetric(horizontal: i == sel ? 7 : 3, vertical: i == sel ? 2 : 0),
-                              decoration: BoxDecoration(
-                                color: i == sel ? cs.inverseSurface : Palette.card(context), // a linha da meta não risca o número
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                              child: Text(short(total(i)),
-                                  style: numStyle(small, weight: i == sel ? FontWeight.w700 : FontWeight.w500, color: i == sel ? cs.onInverseSurface : muted)),
-                            ),
-                          ),
-                        ),
-                  for (var i = 0; i < n; i++)
-                    if (i == sel || ((i == maxX || (i % step == 0 && maxX - i >= step)) && (i - sel).abs() >= step))
-                      centered(
-                        i,
-                        0,
-                        Text(monthShort(monthAt(i)),
-                            style: small?.copyWith(color: i == sel ? cs.onSurface : muted, fontWeight: i == sel ? FontWeight.w700 : null, fontStyle: i > last ? FontStyle.italic : null)),
-                      ),
-                  for (var i = 0; i <= last; i++)
-                    if (withdrawn.containsKey(pts[i].date.substring(0, 7)))
-                      Positioned(left: slot * (i + 0.5) - 3, bottom: labelH - 3, child: Container(width: 6, height: 6, decoration: BoxDecoration(color: loss, shape: BoxShape.circle))),
-                ]),
-              );
-            },
-          ),
-        );
-      }),
-      if (sel <= last && withdrawn[pts[sel].date.substring(0, 7)] != null) ...[
-        const SizedBox(height: 6),
-        Text(withdrawn[pts[sel].date.substring(0, 7)]!, style: small?.copyWith(color: loss)),
-      ],
-      const SizedBox(height: 10),
-      Wrap(spacing: 16, runSpacing: 6, children: [
-        // as cores das faixas já estão no quadro de cima, menos nos meses da projeção
-        if (sel > last) for (final l in layers) ChartLegend(l.color, l.name),
-        if (lost) ChartLegend(loss.withValues(alpha: 0.4), 'Abaixo do colocado'),
-        if (withdrawn.keys.any((m) => pts.any((p) => p.date.startsWith(m)))) ChartLegend(loss, widget.marks.every((m) => m.label == 'Resgate') ? 'Mês com resgate' : 'Mês com saque'),
-        if (goal != null && goal.level > 0) ChartLegend(goalColor, 'Meta · ${goal.name}', dashed: true),
-        if (proj.length > 1) ChartLegend(ahead.withValues(alpha: 0.4), 'No ritmo atual'),
-      ]),
-    ]);
+            );
+          },
+        ),
+      );
+    });
   }
 
-  /// Resumo da meta embaixo do gráfico: quando chega no ritmo atual, ou quanto fica faltando no prazo.
-  String _goalText(ChartGoal goal, double current, List<({double invested, double total})> proj, int ahead) {
-    if (current >= goal.level) return 'O fundo já tem o que a meta ${goal.name} precisa.';
-    final pace = goal.monthly > 0 ? ' (${money(goal.monthly)} por mês)' : '';
-    if (ahead == 0) return 'O prazo da meta ${goal.name} é este mês.';
-    final reach = monthsToReach(current, goal.level, goal.monthly, goal.rate);
-    if (reach != null && reach <= ahead) {
-      final t0 = parseIso(widget.points.last.date);
-      final when = deadlineBr(isoDate(DateTime.utc(t0.year, t0.month + reach, 1)).substring(0, 7));
-      final early = ahead - reach;
-      return 'No ritmo atual$pace, chega na meta em $when${early > 0 ? ', ${early == 1 ? '1 mês' : '$early meses'} antes do prazo' : ', bem no prazo'}.';
-    }
-    return 'No ritmo atual$pace, em ${deadlineBr(goal.deadline)} o fundo chega a ${moneyShort(proj.last.total)}; a meta pede ${moneyShort(goal.level)}.';
-  }
-
-  /// Valor fixo em cima do gráfico: o mês sob o dedo (ou hoje) e o que ele tinha.
-  Widget _header(
-    BuildContext context,
-    List<Snapshot> pts,
-    List<ChartLayer> layers,
-    bool single,
-    List<({double invested, double total})> proj,
-    int i,
-    int last,
-    String Function(int) monthAt,
-    List<double>? infl,
-  ) {
+  /// Embaixo da trilha, em quadros: de onde vem o valor do mês escolhido.
+  Widget _boxes(BuildContext context, int i, int last, List<({double invested, double total})> proj, Color base, Color earn) {
     final t = Theme.of(context).textTheme;
     final muted = Palette.muted(context);
-    final String title, value;
-    final List<(String, String, Color?)> stats;
+    final soft = Palette.soft(context), earnBox = earn.withValues(alpha: 0.14), baseBox = base.withValues(alpha: 0.12);
+    final List<(String, double, Color)> stats;
     if (i > last) {
       final k = i - last, p = proj[k], goal = widget.goal!;
-      title = '${monthName(monthAt(i))} de ${monthAt(i).substring(0, 4)} · no ritmo atual';
-      value = money(p.total);
-      stats = [('Aportes até lá', money(goal.monthly * k), null), ('Rendimento até lá', money(p.total - p.invested), null), ('Meta', money(goal.level), null)];
+      stats = [('Aportes até lá', goal.monthly * k, soft), ('Rendimento até lá', p.total - p.invested, earnBox), ('Meta', goal.level, soft)];
     } else {
-      final p = pts[i];
-      title = i == last ? 'Hoje, ${dateBr(p.date)}' : 'Fim de ${monthName(p.date)} de ${p.date.substring(0, 4)}';
-      value = money(p.gross);
-      stats = single
-          ? [
-              ('Colocado', money(p.invested), layers[0].color),
-              ('Rendeu', money(p.earnings), layers[1].color),
-              ('Se sacar', money(p.net), null),
-            ]
-          : [
-              for (final l in layers) (l.name, money(l.points[i].gross), l.color),
-              ('Rendeu', money(p.earnings), null),
-              // acima (ou abaixo) da inflação, desde o começo, antes do imposto. Enquanto não sai um IPCA que corrija
-              // algum aporte, seria o mesmo número do "Rendeu": não aparece
-              if (infl != null && money(p.gross - infl[i]) != money(p.earnings)) ('Ganho real', money(p.gross - infl[i]), null),
-            ];
+      final p = widget.points[i];
+      final infl = widget.inflation?.length == widget.points.length ? widget.inflation : null;
+      stats = switch (widget.kind) {
+        TrailKind.single => [('Colocado', p.invested, baseBox), ('Rendeu', p.earnings, earnBox), ('Se sacar', p.net, soft)],
+        TrailKind.couple => [
+            ('Colocado', p.invested, baseBox),
+            ('Rendeu', p.earnings, earnBox),
+            // enquanto não sai um IPCA que corrija algum aporte, seria o mesmo número do "Rendeu": não aparece
+            if (infl != null && money(p.gross - infl[i]) != money(p.earnings)) ('Ganho real', p.gross - infl[i], soft),
+          ],
+        TrailKind.together => [for (final l in widget.layers) (l.name, l.points[i].gross, l.color.withValues(alpha: 0.14)), ('Rendeu', p.earnings, soft)],
+      };
     }
-    // quanto o total mudou desde o fim do mês anterior: aportes, saques e rendimento
-    final change = i > 0 && i <= last ? pts[i].gross - pts[i - 1].gross : null;
-    final changeColor = (change ?? 0) >= 0 ? Palette.gain(context) : Palette.loss(context);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(title, style: t.labelMedium?.copyWith(color: muted)),
-      const SizedBox(height: 2),
-      Row(children: [
-        Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: numStyle(t.headlineMedium)))),
-        if (change != null && change.abs() >= 0.005) ...[
-          const SizedBox(width: 10),
-          Container(
-            padding: const EdgeInsets.fromLTRB(6, 3, 9, 3),
-            decoration: BoxDecoration(color: changeColor.withValues(alpha: 0.13), borderRadius: BorderRadius.circular(99)),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(change > 0 ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 14, color: changeColor),
-              const SizedBox(width: 2),
-              Text('${money(change.abs())} no mês', style: numStyle(t.labelSmall, color: changeColor)),
-            ]),
+    return IntrinsicHeight(
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final (k, (name, v, color)) in stats.indexed) ...[
+          if (k > 0) const SizedBox(width: 8),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+              decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.labelSmall?.copyWith(color: muted, letterSpacing: 0)),
+                const SizedBox(height: 2),
+                FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(money(v), style: numStyle(t.labelLarge))),
+              ]),
+            ),
           ),
         ],
       ]),
-      const SizedBox(height: 10),
-      Container(
-        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-        decoration: BoxDecoration(color: Palette.soft(context), borderRadius: BorderRadius.circular(16)),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final (name, v, color) in stats)
-            Expanded(child: Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  if (color != null) ...[
-                    Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-                    const SizedBox(width: 4),
-                  ],
-                  Flexible(child: Text(name, overflow: TextOverflow.ellipsis, style: t.labelSmall?.copyWith(color: muted))),
-                ]),
-                const SizedBox(height: 2),
-                FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(v, style: numStyle(t.labelLarge))),
-              ]),
-            )),
-        ]),
-      ),
-    ]);
+    );
   }
 }
 
 /// Coluna de um mês da projeção: listras inclinadas sobre um fundo claro, para não parecer dinheiro que já existe.
-class _Stripes extends CustomPainter {
+class ChartStripes extends CustomPainter {
   final Color color;
-  const _Stripes(this.color);
+  const ChartStripes(this.color);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -474,7 +491,7 @@ class _Stripes extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Stripes old) => old.color != color;
+  bool shouldRepaint(ChartStripes old) => old.color != color;
 }
 
 class ChartLegend extends StatelessWidget {

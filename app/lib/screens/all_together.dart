@@ -60,6 +60,7 @@ class AllTogetherCard extends StatelessWidget {
         const SizedBox(height: 10),
         EvolutionChart(
           a.total,
+          kind: TrailKind.together,
           color: Palette.fundLayer(context),
           layers: [
             ChartLayer(personId == null ? 'Fundo do casal' : 'Fundo', Palette.fundLayer(context), a.fund),
