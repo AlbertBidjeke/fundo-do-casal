@@ -260,7 +260,7 @@ class CouplePage extends StatelessWidget {
               layers: layers,
               marks: chartSaques(d),
               goal: chartGoal(s),
-              // a distância entre o fundo e esta linha é o ganho acima da inflação, em reais
+              // a distância entre o fundo e este valor é o "Ganho real", em reais
               inflation: inflationLine([for (final b in base) b.date], p.movements, d.ipca),
             ),
           );

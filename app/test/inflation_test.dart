@@ -49,15 +49,6 @@ void main() {
     expect(deadlineInfo('2026-12-10', '2026-11').tone, DeadlineTone.passed);
   });
 
-  test('gráfico: saque fica no dia certo entre os fins de mês', () {
-    const pts = [Snapshot('2026-10-31', 0, 0, 0), Snapshot('2026-11-30', 0, 0, 0), Snapshot('2026-12-10', 0, 0, 0)];
-    expect(chartX(pts, '2026-11-15'), closeTo(0.5, 1e-9)); // metade de novembro
-    expect(chartX(pts, '2026-12-09'), closeTo(1.9, 1e-9)); // 9 de 10 dias de dezembro
-    expect(chartX(pts, '2026-10-05'), 0); // mês do primeiro ponto
-    expect(chartX(pts, '2026-09-20'), isNull); // antes do período
-    expect(chartX(pts, '2026-12-20'), isNull); // depois de hoje
-  });
-
   test('pontos de uma pessoa alinhados às datas do casal', () {
     const base = [Snapshot('2026-10-31', 1, 1, 0), Snapshot('2026-11-30', 2, 2, 0)];
     const mine = [Snapshot('2026-11-30', 5, 6, 0)];
